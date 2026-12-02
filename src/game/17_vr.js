@@ -277,7 +277,7 @@ function vrNearest() {
   VRS.look = null;
   banner(
     'SHIP ' + (best.c.ship + 1) + (best.c.side ? ' PORT' : ' STARBOARD') + (best.c.fwd ? ' FWD' : ' AFT'),
-    'Manual. Auto is in the menu (Y).',
+    'Manual. Auto is in the menu.',
     1300,
   );
 }
@@ -434,12 +434,12 @@ function vrPointer() {
 
 /* Touch controllers. One rule throughout: the left hand is the machine and the menu, the right hand is flying and where
    you look from.
-   LEFT   stick yaw / climb    trigger boost    grip land on the pad    X altitude hold    Y menu    stick click fold
+   LEFT   stick yaw / climb    trigger boost    grip land on the pad    X altitude hold    Y pause    stick click fold
    RIGHT  stick bank / speed (forward accelerates, back brakes, centred holds)   trigger boost   grip hand over to SI
           A take off (watching SI: fly it)    B next view
           stick click path
    Ship view: A jumps to the deck nearest the SkyRacer, right stick zooms, right stick click range finder.
-   Pool deck: A swaps ships.  Menu open: point with the right hand, trigger or A selects, B or Y closes; flying is held. */
+   Pool deck: A swaps ships.  The menu is always up below the HUD: point at it with the right hand, trigger or A selects. */
 const vPrev = {};
 function vrInput() {
   if (!XR()) return;
@@ -461,10 +461,8 @@ function vrInput() {
     if (v && !vPrev[k]) f();
     vPrev[k] = v;
   };
-  if (VM.open) {
-    vmInput(L, R, bt, ed);
-    return;
-  }
+  // the menu is always up: while the right hand points at it, its trigger and A select there and do nothing else
+  const onMenu = vmInput(L, R, bt, ed);
   const raw = (p, i) => (p ? p.axes[i] || 0 : 0),
     vL = stick(raw(L, 2), raw(L, 3)),
     vR = stick(raw(R, 2), raw(R, 3), true);
@@ -472,10 +470,11 @@ function vrInput() {
   inp.climb = clamp(inp.climb - vL[1], -1, 1);
   inp.roll = clamp(inp.roll + vR[0], -1, 1);
   inp.pitch = clamp(inp.pitch - vR[1], -1, 1);
-  if (bt(L, 0) > 0.5 || bt(R, 0) > 0.5) inp.boost = 1; // boost: either trigger, as a button
+  if (bt(L, 0) > 0.5 || (!onMenu && bt(R, 0) > 0.5)) inp.boost = 1; // boost: either trigger, as a button
+  if (!onMenu) vPrev.R0 = bt(R, 0) > 0.5; // so a trigger held for boost is not a pick when the hand sweeps onto the menu
   if (F9_ON && (G.view === 3 || G.view === 5) && G.mode === 'demo') ed(L, 'L', 4, f9Count); // on the ship, watching SI: X starts the Falcon 9 countdown
   if (G.view === 3) {
-    ed(R, 'R', 4, vrNearest);
+    if (!onMenu) ed(R, 'R', 4, vrNearest);
     ed(R, 'R', 3, () => {
       VRS.range = !VRS.range;
       banner(VRS.range ? 'RANGE FINDER ON' : 'RANGE FINDER OFF', '', 900);
@@ -483,13 +482,14 @@ function vrInput() {
     const zy = ax(R, 3);
     if (zy) VRS.zt = clamp(VRS.zt * (1 - zy * 0.035), 1, 12);
   } else if (G.view === 5) {
-    ed(R, 'R', 4, vrPoolSwap);
+    if (!onMenu) ed(R, 'R', 4, vrPoolSwap);
     ed(R, 'R', 3, togglePath);
   } else {
-    ed(R, 'R', 4, () => {
-      if (G.mode === 'demo') reset('player');
-      else takeoff();
-    });
+    if (!onMenu)
+      ed(R, 'R', 4, () => {
+        if (G.mode === 'demo') reset('player');
+        else takeoff();
+      });
     ed(R, 'R', 3, togglePath);
   }
   ed(R, 'R', 5, () => {
@@ -498,17 +498,17 @@ function vrInput() {
   });
   ed(R, 'R', 1, handover);
   if (!(F9_ON && (G.view === 3 || G.view === 5) && G.mode === 'demo')) ed(L, 'L', 4, toggleAlt);
-  ed(L, 'L', 5, () => vmT(true));
-  vrMenuKey(L, ed, true);
+  ed(L, 'L', 5, vmPause);
+  vrMenuKey(L, ed);
   ed(L, 'L', 1, land);
   ed(L, 'L', 3, toggleFold);
 }
-/* The menu button (three lines) on the left controller opens and closes the menu too. Browsers that pass it to the page
+/* The menu button (three lines) on the left controller pauses and resumes, like Y. Browsers that pass it to the page
    put it after the standard buttons (trigger, grip, -, stick, X, Y, thumbrest), so any button past those counts; a browser
    that keeps it for itself (it may open its own menu) never sends it, and Y still works. */
-function vrMenuKey(L, ed, open) {
+function vrMenuKey(L, ed) {
   if (!L) return;
-  for (let i = 7; i < L.buttons.length; i++) ed(L, 'L', i, () => vmT(open));
+  for (let i = 7; i < L.buttons.length; i++) ed(L, 'L', i, vmPause);
 }
 async function enterVR() {
   const b = $('bVR');
@@ -527,13 +527,15 @@ async function enterVR() {
     camInit = false;
     b.textContent = 'Exit VR';
     $('menu').hidden = true;
+    vmT(true);
     banner(
       G.mode === 'demo' ? 'SI PILOT' : 'YOUR MACHINE',
-      (G.mode === 'demo' ? 'A to take over' : 'A to lift off') + '. Y for the menu',
+      (G.mode === 'demo' ? 'A to take over' : 'A to lift off') + '. Y pauses',
       2600,
     );
     ses.addEventListener('end', () => {
       vmT(false);
+      G.paused = false; // a pause made in the headset does not outlive it
       vPanel.visible = false;
       vBan.visible = false;
       rig.position.set(0, 0, 0);

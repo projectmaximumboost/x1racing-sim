@@ -12,9 +12,12 @@ const path = require('path');
 const { spawn } = require('child_process');
 const H = require('./harness');
 
-const GP = 'X1_SkyRacer_GrandPrix_standalone.html';
-const F9 = 'X1_SkyRacer_Falcon9_standalone.html';
-const SSP = 'X1_SkyRacer_Starship_standalone.html';
+// X1 SkyRacer Flying Car Race Sim: one page, the world named in the address. The race checks fly Kennedy (the course over the water)
+const SIM = 'X1_SkyRacer_Sim_standalone.html';
+const GP = SIM + '#kennedy';
+const F9 = SIM + '#kennedy';
+const SSP = SIM + '#starbase';
+const HP = SIM + '#happyplace';
 const results = [];
 function ok(cond, what, detail) {
   results.push({ ok: !!cond, what, detail });
@@ -25,25 +28,30 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
 const checks = {
   // Both pages start, show the opening sequence, and differ only in the Falcon 9 switch
   async boot(b) {
-    for (const [file, f9] of [
-      [GP, false],
-      [F9, true],
+    for (const [file, world, f9] of [
+      [SIM, 'starbase', true], // no world in the address: the first on the reel
+      [F9, 'kennedy', true],
+      [HP, 'happyplace', false],
     ]) {
       const { page, errors, ctx } = await H.open(b, file);
       await page.waitForTimeout(1500);
       const r = await page.evaluate(() => ({
         intro: !!__x1.G.intro,
+        world: window.X1WORLD,
+        hash: location.hash,
         f9: document.body.classList.contains('f9'),
         title: document.title,
         credit: getComputedStyle(document.querySelector('.f9only')).display,
       }));
       ok(errors.length === 0, file + ' loads without errors', errors.join(' | ') || undefined);
-      ok(r.intro, file + ' opens on the intro');
-      ok(r.f9 === f9, file + (f9 ? ' has' : ' has no') + ' Falcon 9', r.title);
-      ok((r.credit !== 'none') === f9, file + ' Falcon 9 help rows ' + (f9 ? 'shown' : 'hidden'));
+      ok(r.world === world && r.hash === '#' + world, file + ' runs ' + world, r.world + ' ' + r.hash);
+      ok(r.intro && r.title === 'X1 SkyRacer Flying Car Race Sim', file + ' opens on the intro', r.title);
+      ok(r.f9 === f9, file + (f9 ? ' has a' : ' has no') + ' launch site');
+      ok((r.credit !== 'none') === f9, file + ' launch-site help rows ' + (f9 ? 'shown' : 'hidden'));
       await ctx.close();
     }
   },
+
 
   // The SI flies clean laps at the usual pace
   async lap(b) {
@@ -200,7 +208,8 @@ const checks = {
     await ctx.close();
   },
 
-  // Starting from the opening: the SI is flying, so a tap, a mouse click or a key all start in the TV view
+  // Starting from the opening: the SI is flying, so a tap, a mouse click or a key (then the same on Race here) all start
+  // in the TV view
   async start(b) {
     const views = [];
     for (const [how, mobile] of [
@@ -214,8 +223,13 @@ const checks = {
         mobile ? { viewport: { width: 390, height: 844 }, mobile: true } : {},
       );
       await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 120000 });
+      // the first opens CHOOSE YOUR WORLD on this world, the second races here
       if (how === 'tap') await page.touchscreen.tap(195, 420);
       else if (how === 'click') await page.mouse.click(480, 270);
+      else await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      if (how === 'tap') await page.tap('.wmGo');
+      else if (how === 'click') await page.click('.wmGo');
       else await page.keyboard.press('Enter');
       await page.waitForTimeout(400);
       views.push(await page.evaluate(() => [__x1.G.intro, __x1.G.view]));
@@ -227,6 +241,84 @@ const checks = {
     ok(views[2][0] === false && views[2][1] === 4, 'a key starts in the TV view', JSON.stringify(views[2]));
     ok(views.length === 3, 'no page errors', views.slice(3).join(' ') || undefined);
   },
+
+  // CHOOSE YOUR WORLD: the first key opens the reel on this world; it turns, goes back on Escape, and Enter on this world
+  // starts the sim. Picking another reloads the page into it. A tap opens it on a phone.
+  async worlds(b) {
+    const st = (page) =>
+      page.evaluate(() => ({
+        open: !document.getElementById('worlds').hidden,
+        name: document.querySelector('.wmInfo b').textContent,
+        go: document.querySelector('.wmGo').textContent,
+        on: [...document.querySelectorAll('.wmSl')].findIndex((s) => s.classList.contains('on')),
+        intro: __x1.G.intro,
+        world: window.X1WORLD,
+        imgs: [...document.querySelectorAll('.wmSl img')].map((i) => i.naturalWidth),
+      }));
+    let { page, errors, ctx } = await H.open(b, SSP, { viewport: { width: 1280, height: 760 } });
+    await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 120000 });
+    await page.keyboard.press('KeyX');
+    await page.waitForTimeout(400);
+    let r = await st(page);
+    ok(r.open && r.intro && r.name === 'Starbase' && r.go === 'Race here', 'a key opens the reel on this world', r.name + ', ' + r.go);
+    ok(r.imgs.length === 3 && r.imgs.every((w) => w === 480), 'three slides, each a screenshot', r.imgs.join(', '));
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    r = await st(page);
+    ok(r.name === 'Kennedy' && r.on === 1 && r.go === 'Go to Kennedy', 'right turns to Kennedy', r.name + ', ' + r.go);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    r = await st(page);
+    ok(r.name === 'HAPPYPLACE' && r.on === 2, 'and on to HAPPYPLACE', r.name);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    r = await st(page);
+    ok(!r.open && r.intro, 'Escape goes back to the opening');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    r = await st(page);
+    ok(!r.open && r.intro === false, 'Enter on this world starts the sim', JSON.stringify([r.open, r.intro]));
+    ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
+    await ctx.close();
+    // switching: pick Kennedy from Starbase; the page reloads into Kennedy, whose first key then starts the sim
+    ({ page, errors, ctx } = await H.open(b, SSP));
+    await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 120000 });
+    await page.keyboard.press('KeyX');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(200);
+    await Promise.all([page.waitForNavigation({ timeout: 120000 }), page.keyboard.press('Enter')]);
+    await page.waitForFunction(() => window.__x1 && document.getElementById('loading').hidden, null, { timeout: 120000 });
+    r = await st(page);
+    ok(r.world === 'kennedy' && (await page.evaluate(() => location.hash)) === '#kennedy', 'picking Kennedy reloads into Kennedy', r.world);
+    await page.keyboard.press('KeyX');
+    await page.waitForTimeout(400);
+    r = await st(page);
+    ok(!r.open && r.intro === false, 'and the next key starts it, no reel', JSON.stringify([r.open, r.intro]));
+    ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
+    await ctx.close();
+    ({ page, errors, ctx } = await H.open(b, HP, { viewport: { width: 390, height: 844 }, mobile: true }));
+    await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 120000 });
+    await page.touchscreen.tap(195, 420);
+    await page.waitForTimeout(400);
+    r = await st(page);
+    ok(r.open && r.intro && r.name === 'HAPPYPLACE', 'a tap opens it on a phone', r.name);
+    const box = await page.evaluate(() => {
+      const g = document.querySelector('.wmGo').getBoundingClientRect(),
+        h = document.querySelector('.wmHd').getBoundingClientRect();
+      return { go: g.bottom, top: h.top, w: document.documentElement.scrollWidth };
+    });
+    ok(box.go < 844 && box.top >= 0 && box.w <= 390, 'it fits a phone', JSON.stringify(box));
+    await page.tap('.wmGo');
+    await page.waitForTimeout(400);
+    r = await st(page);
+    ok(r.intro === false, 'Race here starts the sim');
+    ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
+    await ctx.close();
+  },
+
 
   // Intro bars: flush on a desktop, no top band on a phone in either orientation
   async intro(b) {
@@ -522,6 +614,9 @@ const checks = {
             pc: f(16),
             rc: f(20),
             roll: f(28),
+            hdg: f(32),
+            yc: f(64),
+            yd: f(68),
             heave: f(44),
           });
         },
@@ -553,6 +648,7 @@ const checks = {
       }
       const park = out.slice();
       out.length = 0;
+      const ydPause = M.yd;
       x.G.paused = true;
       for (let fr = 0; fr < 5; fr++) {
         now += 15;
@@ -563,7 +659,25 @@ const checks = {
       let maxStep = 0;
       for (let i = 1; i < fly.length; i++)
         maxStep = Math.max(maxStep, Math.abs(fly[i].pc - fly[i - 1].pc), Math.abs(fly[i].rc - fly[i - 1].rc));
+      // yaw: once the craft is flying the seat is on the heading (from the pad's); it never moves faster than 120 deg/s
+      const wrap = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
+      let yawErr = 0,
+        yawStep = 0,
+        ycBad = 0;
+      for (let i = 1; i < fly.length; i++) {
+        yawStep = Math.max(yawStep, Math.abs(fly[i].yd - fly[i - 1].yd));
+        if (i > 1500) yawErr = Math.max(yawErr, Math.abs(wrap(fly[i].hdg - fly[0].hdg - fly[i].yd)));
+        if (Math.abs(fly[i].yc) > 1 || Math.abs(wrap(fly[i].yc * 180 - fly[i].yd)) > 0.01) ycBad++;
+      }
+      let parkYawStep = 0;
+      for (let i = 1; i < park.length; i++) parkYawStep = Math.max(parkYawStep, Math.abs(park[i].yd - park[i - 1].yd));
       return {
+        yawErr,
+        yawStep,
+        ycBad,
+        parkYawStep,
+        yawTurn: Math.max(...fly.map((p) => Math.abs(p.yd))),
+        yawHeld: out.every((p) => p.yd === Math.fround(ydPause)),
         n: fly.length,
         first: fly[0],
         dtMin: Math.min(...dts),
@@ -579,7 +693,7 @@ const checks = {
       };
     });
     ok(r.n === 3600, '100 packets per second of flight', r.n + ' in 36 s');
-    ok(r.first.magic === 'X1M2' && r.first.len === 64, 'packet is 64 bytes tagged X1M2');
+    ok(r.first.magic === 'X1M3' && r.first.len === 72, 'packet is 72 bytes tagged X1M3');
     ok(
       near(r.dtMin, 0.01, 1e-3) && near(r.dtMax, 0.01, 1e-3),
       'packets are 10 ms of sim time apart',
@@ -594,7 +708,94 @@ const checks = {
     ok(r.maxStep <= 0.0251, 'rate limit holds: 2.5 full-scale per second', r.maxStep.toFixed(4) + ' per packet');
     ok(r.parkFlag & 2 && r.parkFlag & 32, 'a reset is flagged and parks the seat', 'flags ' + r.parkFlag);
     ok(Math.abs(r.parkEnd.pc) < 0.05 && Math.abs(r.parkEnd.rc) < 0.05, 'seat is level 1.5 s after a reset');
+    ok(r.yawErr < 3 && r.yawTurn > 30, 'yaw follows the heading round the course', 'within ' + r.yawErr.toFixed(2) + ' deg, ' + r.yawTurn.toFixed(0) + ' deg of turn');
+    ok(r.ycBad === 0, 'yawCmd is yawDeg wrapped to -1..1');
+    ok(r.yawStep <= 1.2001 && r.parkYawStep <= 1.2001, 'yaw never faster than 120 deg/s, a reset included', r.yawStep.toFixed(3) + ', ' + r.parkYawStep.toFixed(3) + ' deg a packet');
     ok(r.pausedN === 5 && r.pausedFlags & 4, 'paused: one parked packet per frame');
+    ok(r.yawHeld, 'paused: yaw stays where it is');
+    ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
+    await ctx.close();
+  },
+
+  // The Motion seat panel: opens from the menu, switches the output on without ?motion, scales pitch and roll, and with
+  // the screen fixed in front yaw swings and washes out instead of following the heading; settings are remembered
+  async motionpanel(b) {
+    const { page, errors, ctx } = await H.open(b, GP);
+    await H.startSI(page);
+    await page.click('#bMotion');
+    await page.waitForTimeout(200);
+    const fly = (cfg, secs) =>
+      page.evaluate(
+        ([cfg, secs]) => {
+          const x = __x1,
+            M = x.MOTION;
+          Object.assign(M.cfg, cfg);
+          M.ws = { readyState: 1, bufferedAmount: 0, send() {}, close() {} };
+          M.ok = true;
+          M.retry = 1e15;
+          M.psi0 = null;
+          M.yd = M.yw = M.pc = M.rc = 0;
+          x.G.paused = true;
+          x.reset('demo');
+          x.G.paused = false;
+          let now = performance.now(),
+            mp = 0,
+            mr = 0,
+            my = 0,
+            ys = 0,
+            ly = 0;
+          for (let fr = 0; fr < 60 * secs; fr++) {
+            for (let k = 0; k < 3; k++) {
+              x.simStep();
+              mp = Math.max(mp, Math.abs(M.pc));
+              mr = Math.max(mr, Math.abs(M.rc));
+              my = Math.max(my, Math.abs(M.yd));
+            }
+            ys = Math.max(ys, Math.abs(M.yd - ly));
+            ly = M.yd;
+            now += 15;
+            x.motionTick(now);
+          }
+          x.G.paused = true;
+          return { mp, mr, my, ys, end: M.yd };
+        },
+        [cfg, secs],
+      );
+    let r = await page.evaluate(() => ({
+      open: !document.getElementById('mp').hidden,
+      on: __x1.MOTION.on,
+      paused: __x1.G.paused,
+      w: document.documentElement.scrollWidth <= innerWidth,
+    }));
+    ok(r.open && !r.on && !r.paused && r.w, 'the menu button opens the panel, motion still off, the sim not paused');
+    await page.click('#mp button[data-k="on"][data-v="true"]');
+    await page.click('#mp button[data-k="roll"][data-v="0.5"]');
+    await page.click('#mp button[data-k="screen"][data-v="fixed"]');
+    r = await page.evaluate(() => ({
+      on: __x1.MOTION.on,
+      cfg: __x1.MOTION.cfg,
+      saved: JSON.parse(localStorage.getItem('x1motion')),
+      stat: document.getElementById('mpStat').textContent,
+    }));
+    ok(r.on && r.cfg.roll === 0.5 && r.cfg.screen === 'fixed', 'the panel switches motion on and sets roll and the screen', JSON.stringify(r.cfg));
+    ok(r.saved.on === true && r.saved.roll === 0.5 && r.saved.screen === 'fixed', 'and saves the settings');
+    const full = await fly({ pitch: 1, roll: 1, yaw: true, screen: 'rig' }, 75);
+    const half = await fly({ pitch: 0.5, roll: 0.5, yaw: true, screen: 'fixed' }, 75);
+    const off = await fly({ pitch: 1, roll: 1, yaw: false, screen: 'rig' }, 20);
+    ok(full.my > 150, 'screen on the rig: yaw follows the heading round', full.my.toFixed(0) + ' deg');
+    ok(
+      near(half.mr, full.mr / 2, 0.03) && near(half.mp, full.mp / 2, 0.03),
+      '50% halves pitch and roll',
+      [full.mp, half.mp, full.mr, half.mr].map((v) => v.toFixed(2)).join(' '),
+    );
+    ok(half.my > 4 && half.my <= 20, 'screen fixed in front: yaw swings into turns, never past 20 deg', half.my.toFixed(1) + ' deg');
+    ok(half.ys <= 1.81 && full.ys <= 1.81, 'yaw never faster than 120 deg/s', half.ys.toFixed(2) + ', ' + full.ys.toFixed(2) + ' deg a frame');
+    ok(off.my < 0.01, 'yaw off: the seat stays facing forward', off.my.toFixed(3));
+    await page.screenshot({ path: '/tmp/cap/motionpanel.png' }).catch(() => {});
+    await page.click('#mp button[data-k="on"][data-v="false"]');
+    await page.click('#mpX');
+    r = await page.evaluate(() => ({ open: !document.getElementById('mp').hidden, on: __x1.MOTION.on }));
+    ok(!r.open && !r.on, 'Off and Back');
     ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
     await ctx.close();
   },
@@ -632,14 +833,15 @@ const checks = {
     ok(chip === 'MOTION', 'the sim links to the helper', chip);
     ok(n1 > 50, 'UDP packets arrive', n1 + ' in 6 s'); // 100 per second of sim time; a slow software renderer runs the sim slower than real time
     ok(
-      got.every((g) => g.m.length === 64 && g.m.toString('latin1', 0, 4) === 'X1M2'),
-      'every UDP packet is a 64-byte X1M2',
+      got.every((g) => g.m.length === 72 && g.m.toString('latin1', 0, 4) === 'X1M3'),
+      'every UDP packet is a 72-byte X1M3',
     );
     ok(
       tail.length > 5 &&
         last.m.readUInt16LE(12) & 2 &&
         Math.abs(last.m.readFloatLE(16)) < 0.02 &&
-        Math.abs(last.m.readFloatLE(20)) < 0.02,
+        Math.abs(last.m.readFloatLE(20)) < 0.02 &&
+        last.m.readFloatLE(68) === got[got.length - 5].m.readFloatLE(68), // yaw held
       'helper parks the seat when the sim goes away',
       tail.length + ' parked packets',
     );

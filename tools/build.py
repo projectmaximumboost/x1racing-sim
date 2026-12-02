@@ -1,51 +1,64 @@
 #!/usr/bin/env python3
-"""Build the single-file game pages from one source tree.
+"""Build X1 SkyRacer Flying Car Race Sim, one page holding every world, from one source tree.
 
-  dist/X1_SkyRacer_GrandPrix.html             the Grand Prix, page content only (published as the artifact)
-  dist/X1_SkyRacer_GrandPrix_standalone.html  the Grand Prix, full document (opens directly in a browser)
-  dist/X1_SkyRacer_Falcon9.html               the same sim plus the Falcon 9 launch pad, page content only
-  dist/X1_SkyRacer_Falcon9_standalone.html    ... full document
-  dist/X1_SkyRacer_Starship.html              the same sim with the Starship tower, stack and catches in place of Falcon 9
-  dist/X1_SkyRacer_Starship_standalone.html   ... full document
+  dist/X1_SkyRacer_Sim.html             page content only (published as the artifact)
+  dist/X1_SkyRacer_Sim_standalone.html  the full document (opens directly in a browser)
 
-The pages differ in the F9_ON constant, the page title and the launch-site module: 26_falcon9.js (the Falcon 9 page,
-which loads dist/X1_SkyRacer_F9.glb from the folder it is served from) or, for the Starship page, the Starship launch
-page's tower code src/starship/26_starship.js plus src/game/26_starship.js, its hooks into the sim (it loads
-dist/X1_SkyRacer_Starship.glb the same way). Both provide the same functions (f9Tick, f9Count, f9Hit ...), so the rest
-of the sim is shared.
+The sim itself is src/game/*.js (with src/physics.js and src/shell.html, src/style.css). Each world adds its own files
+from its folder under src/worlds/ and may stand in for some of the shared ones:
 
-Before writing anything the joined script is checked:
+  starbase    src/worlds/starbase/   the Starship tower, stack and catches (26_tower.js, the launch page's tower code,
+                                     and 26_starship.js, its hooks into the sim); loads X1_SkyRacer_Starship.glb
+  kennedy     src/worlds/kennedy/    the Falcon 9 launch pad (26_falcon9.js); loads X1_SkyRacer_F9.glb
+  happyplace  src/worlds/happyplace/ the night race over Martiansville Lagoon: its own course and its own spires (drone
+                                     loops), land (the park) and sky (night) in place of 04, 05 and 22
+
+Starbase and Kennedy fly the course over the water, src/course.js. Every world's whole script (physics, course, sim and
+its own files) goes into the page as a function; the page runs one of them, the world named in the address (#starbase,
+#kennedy, #happyplace), Starbase if none. CHOOSE YOUR WORLD (src/game/23_worlds.js) switches world by changing that
+and reloading. Each world's slide on the reel is src/worlds/<world>/slide.jpg. The page loads its launch site's model
+packs (X1_SkyRacer_F9.glb, X1_SkyRacer_Starship.glb, X1_SkyRacer_Ships.bin) from the folder it is served from.
+
+Before writing anything each world's script is checked:
   - it must parse (node --check, which also catches a let/const declared twice across files)
-  - no top-level function may be declared twice across src/game/*.js
+  - no top-level function may be declared twice across its files
   - every name in the window.__x1 debug export must be declared somewhere
 
 Run from anywhere: python3 tools/build.py"""
-import base64, datetime, os, re, shutil, subprocess, sys, tempfile
+import base64, datetime, json, os, re, shutil, subprocess, sys, tempfile
 
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 rd = lambda p: open(os.path.join(R, p), encoding="utf-8").read()
 
-VARIANTS = [
-    # file stem, page title, F9_ON (a launch site is on the shore), the launch-site module left out of this page
-    ("X1_SkyRacer_GrandPrix", "X1 Racing SkyRacer Flying Car Grand Prix", "false", "26_starship.js"),
-    ("X1_SkyRacer_Falcon9", "X1 SkyRacer Falcon 9", "true", "26_starship.js"),
-    ("X1_SkyRacer_Starship", "X1 SkyRacer Starship", "true", "26_falcon9.js"),
+# the worlds, in the order of the reel: id, name, line under it, F9_ON (a launch site on the shore), the files it adds
+# where the launch site goes (just before 27_starlink.js), the shared files it stands in for, and its course
+WORLDS = [
+    ("starbase", "Starbase", "Starship, the tower and the chopstick catches", "true",
+     ["starbase/26_tower.js", "starbase/26_starship.js"], {}, "src/course.js"),
+    ("kennedy", "Kennedy", "Falcon 9 on the pad, the race over the water", "true",
+     ["kennedy/26_falcon9.js"], {}, "src/course.js"),
+    # HAPPYPLACE has no launch site: Kennedy's module is built in switched off (F9_ON false), for the names the sim calls
+    ("happyplace", "HAPPYPLACE", "The night race over Martiansville Lagoon", "false",
+     ["kennedy/26_falcon9.js"],
+     {"04_spires.js": "happyplace/04_drones.js", "05_land.js": "happyplace/05_park.js", "22_twilight.js": "happyplace/22_night.js"},
+     "src/worlds/happyplace/course.js"),
 ]
-# the Starship page also builds in the Starship launch page's tower code, just before its hooks (src/game/26_starship.js)
-EXTRA = {"X1_SkyRacer_Starship": {"26_starship.js": "starship/26_starship.js"}}
+SLOT = "27_starlink.js"  # the world's own files go in just before this one
 
 # src/game/*.js are sections of one script, joined in file-name order (they share one scope)
 ALL = sorted(f for f in os.listdir(os.path.join(R, "src/game")) if f.endswith(".js"))
 parts = {f: rd("src/game/" + f) for f in ALL}
-parts["starship/26_starship.js"] = rd("src/starship/26_starship.js")
-
+for w in ("starbase", "kennedy", "happyplace"):
+    for f in sorted(os.listdir(os.path.join(R, "src/worlds", w))):
+        if f.endswith(".js") and f != "course.js":
+            parts[w + "/" + f] = rd("src/worlds/" + w + "/" + f)
 
 def joined(files):
     # each file is plain top-level statements; together they run inside one strict-mode function, so nothing leaks
     return "(()=>{'use strict';\n" + "\n".join(parts[f] for f in files) + "\n})();\n"
 phys = rd("src/physics.js").replace("if(typeof module!=='undefined')module.exports=X1P;", "")
 phys = re.sub(r"if\s*\(typeof module\s*!==\s*['\"]undefined['\"]\)\s*module\.exports\s*=\s*X1P;", "", phys)
-course = re.sub(r"if\s*\(typeof module\s*!==\s*['\"]undefined['\"]\).*", "", rd("src/course.js"))
+strip_mod = lambda t: re.sub(r"if\s*\(typeof module\s*!==\s*['\"]undefined['\"]\).*", "", t)
 
 
 def check(script, files, game):
@@ -75,7 +88,7 @@ def check(script, files, game):
                 cur += c
             i += 1
         top.append(cur)
-        everything = phys + course + game
+        everything = script
         for item in top:
             name = item.strip()
             if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
@@ -107,6 +120,11 @@ def check(script, files, game):
 
 
 build = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+worlds_data = json.dumps([
+    {"id": i, "name": n, "sub": sub,
+     "img": base64.b64encode(open(os.path.join(R, "src/worlds", i, "slide.jpg"), "rb").read()).decode()}
+    for i, n, sub, *_ in WORLDS
+])
 glb = base64.b64encode(open(os.path.join(R, "airframe/X1_SkyRacer_FanTilt_web.glb"), "rb").read()).decode()
 shell = rd("src/shell.html").replace("@@CSS@@", rd("src/style.css")).replace("@@LOGO@@", rd("src/logo.b64"))
 flag = rd("src/x1flag.b64").strip()
@@ -114,23 +132,47 @@ liveries = rd("src/liveries.json").strip()   # XXONE 51 and Yonder 01: tools/liv
 head = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}</style></head><body>'
 os.makedirs(os.path.join(R, "dist"), exist_ok=True)
 
-checked = set()
-for stem, title, f9, skip in VARIANTS:
+worlds_js = []
+for wid, name, sub, f9, add, rep, crs_path in WORLDS:
     files = []
     for f in ALL:
-        if f == skip:
+        if f == SLOT:
+            files += add
+        if f in rep:
+            files.append(rep[f])
             continue
-        if f in EXTRA.get(stem, {}):
-            files.append(EXTRA[stem][f])
         files.append(f)
     game = joined(files)
-    script = phys + "\n" + course + "\n" + game.replace("@@BUILD@@", build).replace("@@F9@@", f9)
-    if stem not in checked:
-        check(script, files, game)
-        checked.add(stem)
+    happy = "true" if wid == "happyplace" else "false"
+    script = (phys + "\n" + strip_mod(rd(crs_path)) + "\n"
+              + game.replace("@@BUILD@@", build).replace("@@F9@@", f9).replace("@@EPC@@", happy).replace("@@WORLD@@", wid))
+    check(script, files, game)
     script = script.replace("@@X1FLAG@@", flag)
-    out = (shell.replace("@@TITLE@@", title).replace("@@X1FLAG@@", flag) + '<script id="glb" type="text/plain">' + glb + "</script>\n"
-           + '<script id="liveries" type="application/json">' + liveries + "</script>\n<script>" + script + "</script>\n")
-    open(os.path.join(R, f"dist/{stem}.html"), "w", encoding="utf-8").write(out)
-    open(os.path.join(R, f"dist/{stem}_standalone.html"), "w", encoding="utf-8").write(head + out + "</body></html>")
-    print(f"built {stem}  {len(out)/1e6:.2f} MB")
+    # each world is a function, run by the boot script below for the world in the address
+    worlds_js.append("<script>(window.X1W = window.X1W || {})['" + wid + "'] = function () {\n" + script + "\n};</script>\n")
+    print(f"  world {wid}: {len(script)/1e6:.2f} MB of script")
+boot = """<script>
+(() => {
+  // the world: the one in the address, else the last one picked in this tab, else the first on the reel
+  const ids = Object.keys(window.X1W), h = location.hash.slice(1);
+  let w = ids.includes(h) ? h : '';
+  try { if (!w && ids.includes(sessionStorage.getItem('x1world'))) w = sessionStorage.getItem('x1world'); } catch (e) {}
+  w = w || ids[0];
+  try { sessionStorage.setItem('x1world', w); } catch (e) {}
+  try { if (location.hash !== '#' + w) history.replaceState(null, '', '#' + w); } catch (e) {}
+  window.X1WORLD = w;
+  addEventListener('hashchange', () => { const n = location.hash.slice(1); if (ids.includes(n) && n !== w) location.reload(); });
+  window.X1W[w]();
+})();
+</script>
+"""
+# three.js loads with CORS, so an error inside it is reported in full, not as "Script error."
+sh = shell.replace('<script src="https://cdn.jsdelivr.net/', '<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/')
+out = (sh.replace("@@TITLE@@", "X1 SkyRacer Flying Car Race Sim").replace("@@X1FLAG@@", flag)
+       + '<script id="glb" type="text/plain">' + glb + "</script>\n"
+       + '<script id="liveries" type="application/json">' + liveries + "</script>\n"
+       + '<script id="worldsData" type="application/json">' + worlds_data + "</script>\n"
+       + "".join(worlds_js) + boot)
+open(os.path.join(R, "dist/X1_SkyRacer_Sim.html"), "w", encoding="utf-8").write(out)
+open(os.path.join(R, "dist/X1_SkyRacer_Sim_standalone.html"), "w", encoding="utf-8").write(head + out + "</body></html>")
+print(f"built X1_SkyRacer_Sim  {len(out)/1e6:.2f} MB")

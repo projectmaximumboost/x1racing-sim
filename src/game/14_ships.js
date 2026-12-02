@@ -205,6 +205,7 @@ async function shipFetch() {
   return null;
 }
 async function shipsLoad() {
+  if (EPC_ON) return; // no cruise ships on the lagoon
   const tok = ++SHIP.token;
   banner('LOADING SHIPS', '', 60000);
   try {

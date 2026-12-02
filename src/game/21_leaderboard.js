@@ -5,7 +5,11 @@
       read back from the x1_leaderboard view (best lap per handle). See docs/leaderboard.sql.
    2. artifact: the shared database of the Claude artifact (signed-in viewers).
    3. local: this device only.
-   Only clean laps you flew yourself count (no SI hand-over). Handles are typed in, not verified. */
+   Only clean laps you flew yourself count (no SI hand-over). Handles are typed in, not verified.
+   Each course has its own board: Starbase and Kennedy share the course over the water ('leaderboard' in the artifact's
+   database), HAPPYPLACE has its own ('leaderboard_happyplace'). x1_laps on the site has no course column yet, so the site
+   board is the course over the water only: HAPPYPLACE laps are not sent there. */
+const LB_COL = EPC_ON ? 'leaderboard_happyplace' : 'leaderboard';
 const LB = {
   cfg: null,
   src: 'local',
@@ -49,7 +53,7 @@ async function lbFindConfig() {
 }
 LB.ready = (async () => {
   try {
-    LB.cfg = await lbFindConfig();
+    if (!EPC_ON) LB.cfg = await lbFindConfig(); // the site board is the course over the water only (see above)
   } catch (e) {}
   if (LB.cfg) LB.src = 'site';
   lbLoad();
@@ -83,7 +87,7 @@ async function lbLoad() {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       rows = await r.json();
     } else if (LB.src === 'artifact') {
-      const q = await cdb.collection('leaderboard').orderBy('lap_ms').limit(100).get();
+      const q = await cdb.collection(LB_COL).orderBy('lap_ms').limit(100).get();
       rows = (q.docs || []).map((d) => d.data()).filter((r) => r && lbOK(r.handle || '') && r.lap_ms > 0);
     }
   } catch (e) {
@@ -109,7 +113,7 @@ async function lbSubmit(rec) {
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
     } else if (LB.src === 'artifact') {
-      const d = cdb.collection('leaderboard').doc(LB.handle.toLowerCase()),
+      const d = cdb.collection(LB_COL).doc(LB.handle.toLowerCase()),
         cur = await d.get();
       const old = cur && cur.exists ? cur.data() : null;
       if (!old || !(old.lap_ms <= row.lap_ms)) await d.set({ ...row, at: Date.now() });

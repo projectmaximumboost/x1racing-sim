@@ -264,7 +264,7 @@ function helpT(open) {
 let sharePaused = false;
 function shareTextFor(t) {
   const r = lbRankOf(t);
-  return `\u2708\uFE0F\u{1F3C1}\u{1F3C6} I ran a ${fmt(t)} lap in the X1 Racing SkyRacer Flying Car Grand Prix${r ? ` and I'm P${r} on the leaderboard` : ''}. Can you beat it? @realx1racing x1racing.com/sim`;
+  return `\u2708\uFE0F\u{1F3C1}\u{1F3C6} I ran a ${fmt(t)} lap in the X1 SkyRacer Flying Car Race Sim${r ? ` and I'm P${r} on the leaderboard` : ''}. Can you beat it? @realx1racing x1racing.com/sim`;
 }
 function shareHref() {
   $('shareX').href = 'https://x.com/intent/post?text=' + encodeURIComponent($('shareText').value);

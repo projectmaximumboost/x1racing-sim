@@ -24,6 +24,8 @@ window.__x1 = {
   LIV,
   liverySet,
   MOTION,
+  motionSet,
+  motionPanel,
   motionTick,
   simStep,
   recover,
@@ -109,12 +111,23 @@ const start = () => {
     if (pref !== '0') {
       SHIP.on = true;
       $('bDetail').classList.add('on');
-      setTimeout(shipsLoad, 900);
+      if (!EPC_ON) setTimeout(shipsLoad, 900);
     }
   }
   drawHist();
   lastT = performance.now();
-  renderer.setAnimationLoop(tick);
+  // the HAPPYPLACE page reports a failing frame on the page (EPERR, 04_drones.js) with its full stack
+  renderer.setAnimationLoop(
+    EPC_ON
+      ? (t) => {
+          try {
+            tick(t);
+          } catch (e) {
+            EPERR.add((e && e.stack) || e);
+          }
+        }
+      : tick,
+  );
   // full boost once two frames of the sim have been drawn (the first compiles the shaders); the opening sequence
   // starts again from its first shot as the loading screen opens on it
   if (window.X1L) {

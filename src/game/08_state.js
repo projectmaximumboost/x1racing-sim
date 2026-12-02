@@ -198,7 +198,7 @@ function nearestAll() {
   const x = G.s.p[1],
     y = G.s.p[0];
   for (let i = 0; i < N; i++) {
-    const d = (P[i].x - x) ** 2 + (P[i].y - y) ** 2;
+    const d = (P[i].x - x) ** 2 + (P[i].y - y) ** 2 + (EPC_ON ? (P[i].z + G.s.p[2]) ** 2 : 0); // stacked loops: by height too
     if (d < b) {
       b = d;
       bi = i;

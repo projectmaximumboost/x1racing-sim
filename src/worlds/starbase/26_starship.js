@@ -1,6 +1,6 @@
-/* ---------- Starship page: the sim's launch-site hooks, driving the Starship tower (src/starship/26_starship.js) ----------
+/* ---------- Starbase: the sim's launch-site hooks, driving the Starship tower (26_tower.js) ----------
    The tower, chopsticks, Super Heavy, Starship and their launch and catch sequences are the Starship launch page's own
-   code (src/starship/26_starship.js, model dist/X1_SkyRacer_Starship.glb), built into this page unchanged. This file
+   code (26_tower.js beside this file, model dist/X1_SkyRacer_Starship.glb), built into this page unchanged. This file
    gives it the same hooks the Falcon 9 page has (f9Kick, f9Tick, f9Count, f9Hit, f9Cam ...), so the button, C key,
    VR menu, opening sequence, dash map and collisions work the same, and runs the whole show from one button:
 
