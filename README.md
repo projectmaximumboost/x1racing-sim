@@ -54,7 +54,7 @@ The ship is the PLE "Large Cruise Ship" from the Unity Asset Store (Standard EUL
 
 ## Motion simulators
 
-The sim can drive a 3-DOF motion seat: pitch, roll and a yaw axis that turns all the way round (a 2-DOF seat ignores yaw). Run `python3 tools/motion/x1_motion_link.py --udp <rig address>:4123` on the PC, then open the sim with `?motion` on the end of the address. A small helper is needed because browsers can't send UDP. It streams a 64-byte UDP packet, 100 a second, with ready-to-use pitch and roll commands plus the raw motion cues, and it levels the seat whenever the sim is paused, crashes, resets or stops sending. Setup, packet layout and safety notes are in [`tools/motion/README.md`](tools/motion/README.md).
+The sim can drive a 3-DOF motion seat: pitch, roll and a yaw axis that turns all the way round (a 2-DOF seat ignores yaw). Run `python3 tools/motion/x1_motion_link.py --udp <rig address>:4123` on the PC, then switch it on in the sim's Motion seat panel (the menu's Motion seat button: on/off, pitch and roll intensity, yaw, where the screen is, and a live picture of the seat commands), or open the sim with `?motion` on the end of the address. A small helper is needed because browsers can't send UDP. It streams a 64-byte UDP packet, 100 a second, with ready-to-use pitch and roll commands plus the raw motion cues, and it levels the seat whenever the sim is paused, crashes, resets or stops sending. Setup, packet layout and safety notes are in [`tools/motion/README.md`](tools/motion/README.md).
 
 ## Layout
 

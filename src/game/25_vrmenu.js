@@ -126,6 +126,7 @@ const VMB = () => {
     { l: 'Path', on: () => G.showPath, a: togglePath },
     { l: 'Sound', on: () => !muted, a: mute },
     { l: 'Alt hold', on: () => G.altHold, ok: () => !demo, a: toggleAlt },
+    { l: 'Motion seat', on: () => MOTION.on, a: () => motionSet(!MOTION.on) },
   ]);
   {
     const it = F9_ON

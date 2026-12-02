@@ -24,6 +24,8 @@ window.__x1 = {
   LIV,
   liverySet,
   MOTION,
+  motionSet,
+  motionPanel,
   motionTick,
   simStep,
   recover,

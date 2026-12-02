@@ -68,6 +68,9 @@ class Link:
                 print('UDP to %s:%d failed: %s' % (t[0], t[1], e), file=sys.stderr)
 
     def packet(self, pkt):
+        if len(pkt) == SIZE2 and pkt[:4] == b'X1M2':
+            # the old 2-DOF packet (the jet racer game still sends it): the same with no yaw
+            pkt = b'X1M3' + pkt[4:] + struct.pack('<2f', 0, 0)
         if len(pkt) != SIZE or pkt[:4] != b'X1M3':
             return
         with self.lock:

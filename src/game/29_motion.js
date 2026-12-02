@@ -1,15 +1,22 @@
 /* ---------- motion simulator output: 3-DOF (pitch, roll, yaw) UDP packet ----------
    A web page cannot send UDP, so the sim streams a 72-byte packet over a WebSocket to the X1 Motion Link helper on the
    rig PC (tools/motion/x1_motion_link.py), which forwards it as UDP to the rig software (FlyPT Mover, SimTools, an
-   Arduino bridge...). Off unless the page is opened with ?motion (port 4580) or ?motion=<port>.
+   Arduino bridge...). Off unless it is switched on in the Motion seat panel (the menu's Motion seat button; the panel
+   is at the end of this file and its settings are remembered in this browser) or the page is opened with ?motion
+   (port 4580) or ?motion=<port>.
    The packet carries ready-to-use commands and the raw cues, so a rig can use either:
      pitchCmd  + = seat nose up   (sustained forward acceleration leans you back, braking tips you forward, plus pitch attitude)
      rollCmd   + = right side down (bank angle, plus any sideways push from a skid)
-     yawCmd    + = nose right. The yaw axis turns all the way round (360 degrees), so the seat simply follows the
+     yawCmd    + = nose right. With the screen on the rig (or a headset) the yaw axis turns all the way round, so the
+               seat simply follows the
                craft's heading, measured from the heading it had when the link came up (on the pad): -1..1 is -180..180
                degrees and wraps there; yawDeg is the same angle in degrees, not wrapped (it counts the turns, +360 a
                lap clockwise), for rigs that want a running angle. The seat turns at 120 deg/s at most and the short
                way round, so a reset slews it to the new heading and never snaps it; paused, it stays where it is.
+               With the screen fixed in front of the rig the seat must keep facing it, so yaw is a washout instead:
+               it swings into a turn as the turn starts and drifts back to centre while the turn is held, never
+               past 20 degrees either way. Yaw can also be switched off (the seat turns back to centre and stays).
+   The panel's intensity settings scale pitchCmd and rollCmd (and the washout swing).
    Packets are built in the physics loop, one for every two 200 Hz steps, so they are 10 ms apart in sim time (100 Hz)
    whatever the display's frame rate; the browser hands them over in small bursts each frame and the helper spaces them
    back out to a steady 100 Hz. While the physics is stopped (paused), one parked packet goes out per frame instead.
@@ -35,6 +42,8 @@ const MOTION = {
   rc: 0,
   yd: 0, // seat yaw, degrees from psi0, not wrapped
   psi0: null,
+  yw: 0, // the washout's state, degrees
+  cfg: { pitch: 1, roll: 1, yaw: true, screen: 'rig' }, // the panel's settings
   hold: 0,
   crash: false,
   lp: null,
@@ -47,6 +56,17 @@ const MOTION = {
 };
 (() => {
   const q = new URLSearchParams(location.search);
+  // the panel's settings from last time, then the address: ?motion switches it on whatever was saved
+  try {
+    const c = JSON.parse(localStorage.getItem('x1motion') || 'null');
+    if (c) {
+      MOTION.on = !!c.on;
+      if (c.port > 0 && c.port < 65536) MOTION.port = c.port | 0;
+      for (const k of ['pitch', 'roll']) if ([0.25, 0.5, 0.75, 1].includes(c[k])) MOTION.cfg[k] = c[k];
+      if (typeof c.yaw === 'boolean') MOTION.cfg.yaw = c.yaw;
+      if (c.screen === 'rig' || c.screen === 'fixed') MOTION.cfg.screen = c.screen;
+    }
+  } catch (e) {}
   if (!q.has('motion')) return;
   MOTION.on = true;
   const p = parseInt(q.get('motion'), 10);
@@ -108,6 +128,7 @@ function motionAcc(s) {
 /* every frame: keep the link up, and if the physics did not run this frame (paused) send one parked packet */
 function motionTick(now) {
   const M = MOTION;
+  motionPanelDraw(now);
   if (!M.on) return;
   motionLink(now);
   const dt = M.last ? Math.min((now - M.last) / 1000, 0.1) : 0;
@@ -136,18 +157,29 @@ function motionPacket(s, dt) {
     sway = cap(fb[1] / G0),
     heave = cap(-fb[2] / G0);
   // 2-DOF blend, soft-limited: lean back under acceleration and forward under braking, bank with the craft
-  const pT = parked ? 0 : msat((0.85 * surge) / 0.45 + (0.55 * (s.theta / D2R)) / 30),
-    rT = parked ? 0 : msat((0.9 * (s.phi / D2R)) / 40 - (0.6 * sway) / 0.35);
+  const pT = parked ? 0 : M.cfg.pitch * msat((0.85 * surge) / 0.45 + (0.55 * (s.theta / D2R)) / 30),
+    rT = parked ? 0 : M.cfg.roll * msat((0.9 * (s.phi / D2R)) / 40 - (0.6 * sway) / 0.35);
   // rate limit: 2.5 full-scale per second normally, a gentle 0.8 when easing to park
   const rl = (parked ? 0.8 : 2.5) * dt;
   M.pc += clamp(pT - M.pc, -rl, rl);
   M.rc += clamp(rT - M.rc, -rl, rl);
-  // yaw: follow the heading, the short way round, 120 deg/s at most
+  // yaw. Screen on the rig: follow the heading, the short way round. Screen fixed in front: a washout of the yaw
+  // rate (2 s), soft-limited to 20 degrees. Off: back to centre. Always 120 deg/s at most
   if (M.psi0 == null) M.psi0 = s.psi;
-  let yd = ((s.psi - M.psi0) / D2R - M.yd) % 360;
+  let want = 0;
+  if (M.cfg.yaw && M.cfg.screen === 'fixed') {
+    if (parked || tele) M.yw -= (M.yw * dt) / 0.6;
+    else M.yw += ((0.9 * s.w[2]) / D2R - M.yw / 2) * dt;
+    want = 20 * Math.tanh(M.yw / 20);
+  } else {
+    M.yw = 0;
+    if (M.cfg.yaw) want = (s.psi - M.psi0) / D2R;
+  }
+  let yd = (want - M.yd) % 360;
   if (yd > 180) yd -= 360;
   if (yd < -180) yd += 360;
   M.yd += clamp(yd, -120 * dt, 120 * dt);
+  if (!M.cfg.yaw || M.cfg.screen === 'fixed') M.yd = ((((M.yd + 180) % 360) + 360) % 360) - 180; // no turns to count
   const yw = ((((M.yd + 180) % 360) + 360) % 360) - 180;
   if (!M.ok || !M.ws || M.ws.readyState !== 1) return;
   const v = new DataView(M.buf);
@@ -192,3 +224,237 @@ function motionPacket(s, dt) {
     if (M.ws.bufferedAmount < 8192) M.ws.send(M.buf.slice(0));
   } catch (e) {}
 }
+
+/* ---------- the Motion seat panel ----------
+   The menu's Motion seat button opens it (the sim carries on behind): the seat on or off, how strongly it pitches and
+   rolls, yaw on or off, where the screen is (on the rig or a headset, so the seat can turn all the way round; or fixed
+   in front, so yaw only swings and washes out), the helper's port, and a live picture of what the seat is being told:
+   a horizon that tilts with pitch and roll, a compass needle for yaw, and the three commands as bars. The settings
+   are remembered in this browser. Level seat parks pitch and roll for a moment, as a reset does. */
+const MP = { el: null, cv: null, t: 0 };
+function motionSave() {
+  const M = MOTION;
+  try {
+    localStorage.setItem('x1motion', JSON.stringify(Object.assign({ on: M.on, port: M.port }, M.cfg)));
+  } catch (e) {}
+}
+function motionSet(on) {
+  const M = MOTION;
+  if (on === M.on) return;
+  M.on = on;
+  M.retry = 0;
+  M.last = 0;
+  if (!on) {
+    try {
+      if (M.ws) M.ws.close(); // the helper sees the sim go and parks the seat
+    } catch (e) {}
+    M.ws = null;
+    M.ok = false;
+    M.pc = M.rc = 0;
+    if (M.chip) M.chip.hidden = true;
+  } else if (M.chip) M.chip.hidden = false;
+  motionSave();
+  motionPanelSync();
+}
+function motionPanelSync() {
+  if (!MP.el) return;
+  const M = MOTION,
+    c = M.cfg;
+  for (const b of MP.el.querySelectorAll('button[data-k]')) {
+    const k = b.dataset.k,
+      v = b.dataset.v,
+      cur = k === 'on' ? String(M.on) : String(c[k]);
+    b.classList.toggle('on', v === cur);
+  }
+  MP.el.querySelector('#mpPort').value = M.port;
+  MP.el.querySelector('#mpYawNote').textContent = !c.yaw
+    ? 'Yaw is off: the seat stays facing forward.'
+    : c.screen === 'fixed'
+      ? 'The seat swings up to 20° into each turn, then drifts back to face the screen.'
+      : 'The seat follows the heading all the way round (360°), 120° a second at most.';
+}
+function motionPanel(on) {
+  if (!MP.el) {
+    const row = (lab, k, opts) =>
+      `<div class="mpRow"><span class="lab">${lab}</span><div class="mpOpt">` +
+      opts.map(([v, t]) => `<button data-k="${k}" data-v="${v}">${t}</button>`).join('') +
+      '</div></div>';
+    const pct = [0.25, 0.5, 0.75, 1].map((v) => [v, v * 100 + '%']);
+    const el = document.createElement('div');
+    el.id = 'mp';
+    el.hidden = true;
+    el.innerHTML =
+      '<div id="mpIn"><div id="mpTop"><div><span class="lab">3-DOF: pitch, roll, yaw</span><h2>Motion seat</h2></div><button class="pri" id="mpX">Back</button></div>' +
+      '<div id="mpCols"><div id="mpSet">' +
+      row('Motion seat', 'on', [['false', 'Off'], ['true', 'On']]) +
+      row('Pitch intensity', 'pitch', pct) +
+      row('Roll intensity', 'roll', pct) +
+      row('Yaw', 'yaw', [['false', 'Off'], ['true', 'On']]) +
+      row('Your screen is', 'screen', [['rig', 'On the rig'], ['fixed', 'Fixed in front']]) +
+      '<div id="mpYawNote" class="mpNote"></div>' +
+      '<div class="mpRow"><span class="lab">Helper port</span><div class="mpOpt"><input id="mpPort" inputmode="numeric" maxlength="5" autocomplete="off"></div></div>' +
+      '</div><div id="mpLive"><canvas id="mpCv" width="520" height="300"></canvas><div id="mpStat"></div><button id="mpLevel">Level seat</button></div></div>' +
+      '<div class="mpNote">Run the helper on the rig PC first: <b>python3 x1_motion_link.py --udp &lt;rig address&gt;:4123</b> (tools/motion). A headset counts as a screen on the rig. ' +
+      'The seat is level in the opening, when paused and after a crash or reset, and the helper levels it if this page stops. Keep the rig’s hardware e-stop within reach.</div></div>';
+    document.body.appendChild(el);
+    MP.el = el;
+    MP.cv = el.querySelector('#mpCv');
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) {
+        if (e.target === el) motionPanel(false);
+        return;
+      }
+      const k = b.dataset.k,
+        v = b.dataset.v;
+      if (b.id === 'mpX') return motionPanel(false);
+      if (b.id === 'mpLevel') MOTION.hold = 1.2;
+      else if (k === 'on') motionSet(v === 'true');
+      else if (k === 'yaw') MOTION.cfg.yaw = v === 'true';
+      else if (k === 'screen') MOTION.cfg.screen = v;
+      else if (k) MOTION.cfg[k] = +v;
+      motionSave();
+      motionPanelSync();
+      b.blur();
+    });
+    el.querySelector('#mpPort').addEventListener('change', (e) => {
+      const p = parseInt(e.target.value, 10),
+        M = MOTION;
+      if (p > 0 && p < 65536 && p !== M.port) {
+        M.port = p;
+        try {
+          if (M.ws) M.ws.close(); // link again on the new port
+        } catch (er) {}
+        M.ws = null;
+        M.ok = false;
+        M.retry = 0;
+        motionSave();
+      }
+      motionPanelSync();
+    });
+  }
+  MP.el.hidden = !on;
+  if (on) motionPanelSync();
+}
+// the live picture, about 30 times a second while the panel is open
+function motionPanelDraw(now) {
+  if (!MP.el || MP.el.hidden || now - MP.t < 33) return;
+  MP.t = now;
+  const M = MOTION,
+    g = MP.cv.getContext('2d'),
+    W = 520,
+    H = 300,
+    live = M.on,
+    pc = live ? M.pc : 0,
+    rc = live ? M.rc : 0,
+    yd = live ? M.yd : 0;
+  g.clearRect(0, 0, W, H);
+  g.font = '600 13px "Barlow Condensed","Arial Narrow",sans-serif';
+  g.textBaseline = 'middle';
+  // the horizon as the rider sees it: nose up drops it, right side down tips it left
+  const cx = 105,
+    cy = 105,
+    R = 88;
+  g.save();
+  g.beginPath();
+  g.arc(cx, cy, R, 0, 7);
+  g.clip();
+  g.fillStyle = '#12314a';
+  g.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+  g.translate(cx, cy);
+  g.rotate(-rc * 0.42);
+  g.fillStyle = '#3a2a1c';
+  g.fillRect(-2 * R, pc * R * 0.55, 4 * R, 2 * R);
+  g.strokeStyle = '#f4f1ec';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(-2 * R, pc * R * 0.55);
+  g.lineTo(2 * R, pc * R * 0.55);
+  g.stroke();
+  g.restore();
+  g.strokeStyle = 'rgba(255,255,255,.35)';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.arc(cx, cy, R, 0, 7);
+  g.stroke();
+  g.strokeStyle = '#e8690f';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(cx - 44, cy);
+  g.lineTo(cx - 14, cy);
+  g.lineTo(cx, cy + 10);
+  g.lineTo(cx + 14, cy);
+  g.lineTo(cx + 44, cy);
+  g.stroke();
+  // yaw from above: the seat's nose on a compass, forward (the screen, or the pad's heading) at the top
+  const yx = 305,
+    yy = 105;
+  g.strokeStyle = 'rgba(255,255,255,.35)';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.arc(yx, yy, R, 0, 7);
+  g.stroke();
+  for (let a = 0; a < 12; a++) {
+    const q = (a * Math.PI) / 6,
+      r0 = a % 3 ? R - 7 : R - 14;
+    g.beginPath();
+    g.moveTo(yx + Math.sin(q) * r0, yy - Math.cos(q) * r0);
+    g.lineTo(yx + Math.sin(q) * R, yy - Math.cos(q) * R);
+    g.stroke();
+  }
+  g.save();
+  g.translate(yx, yy);
+  g.rotate(yd * D2R);
+  g.fillStyle = '#e8690f';
+  g.beginPath();
+  g.moveTo(0, -R + 16);
+  g.lineTo(17, 26);
+  g.lineTo(0, 15);
+  g.lineTo(-17, 26);
+  g.closePath();
+  g.fill();
+  g.restore();
+  g.fillStyle = '#aab0b8';
+  g.textAlign = 'center';
+  g.fillText('PITCH + ROLL', cx, 212);
+  g.fillText('YAW', yx, 212);
+  // the three commands
+  const bars = [
+    ['PITCH', pc, (pc >= 0 ? '+' : '') + pc.toFixed(2)],
+    ['ROLL', rc, (rc >= 0 ? '+' : '') + rc.toFixed(2)],
+    ['YAW', (((((yd + 180) % 360) + 360) % 360) - 180) / 180, (yd >= 0 ? '+' : '') + yd.toFixed(0) + '°'],
+  ];
+  bars.forEach(([lab, v, txt], i) => {
+    const x = 412,
+      w = 96,
+      y = 30 + i * 62;
+    g.textAlign = 'left';
+    g.fillStyle = '#aab0b8';
+    g.fillText(lab, x, y);
+    g.textAlign = 'right';
+    g.fillStyle = '#f4f1ec';
+    g.fillText(txt, x + w, y);
+    g.fillStyle = 'rgba(255,255,255,.16)';
+    g.fillRect(x, y + 14, w, 10);
+    g.fillStyle = '#e8690f';
+    const k = clamp(v, -1, 1) * (w / 2);
+    g.fillRect(x + w / 2 + Math.min(0, k), y + 14, Math.abs(k), 10);
+    g.fillStyle = '#f4f1ec';
+    g.fillRect(x + w / 2 - 1, y + 11, 2, 16);
+  });
+  const parked = !!G.paused || !!G.intro || M.hold > 0,
+    st = !M.on
+      ? 'Off. Switch it on to link to the helper.'
+      : !M.ok
+        ? 'Waiting for the helper on port ' + M.port + ' …'
+        : parked
+          ? 'Linked. Seat parked (level).'
+          : 'Linked. Seat live.';
+  const se = MP.el.querySelector('#mpStat');
+  if (se.textContent !== st) se.textContent = st;
+  se.className = M.on && M.ok ? 'ok' : '';
+}
+$('bMotion').onclick = (e) => {
+  motionPanel(true);
+  e.target.blur();
+};

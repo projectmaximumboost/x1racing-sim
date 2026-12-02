@@ -274,3 +274,18 @@ body:not(.f9) .f9only{display:none!important}
 .wmGo:hover{background:#ff8a3d}
 .wmHint{font:600 12px/1 var(--disp);letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.55)}
 @media (prefers-reduced-motion:reduce){.wmWin,.wmWin img{transition:none}}
+/* the Motion seat panel (src/game/29_motion.js) */
+#mp{position:fixed;inset:0;z-index:21;display:grid;place-items:center;background:rgba(5,8,12,.55);padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));box-sizing:border-box}
+#mpIn{width:min(980px,100%);max-height:100%;overflow:auto;box-sizing:border-box;background:rgba(8,12,18,.95);padding:16px;display:grid;gap:14px}
+#mpTop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}#mpTop .lab{color:var(--x1);display:block;margin-bottom:3px}
+#mpTop h2{margin:0;font:700 26px/1 var(--disp);letter-spacing:.02em}
+#mpCols{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:flex-start}
+#mpSet{flex:1 1 320px;min-width:0;display:grid;gap:10px}
+.mpRow{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr);gap:10px;align-items:center}
+.mpOpt{display:flex;flex-wrap:wrap;gap:6px}
+#mp button.on{background:var(--ink);color:#10141a}
+#mpPort{width:5.5em;box-sizing:border-box;padding:6px 8px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);color:var(--ink);font:600 15px/1 var(--mono)}
+#mpLive{flex:1 1 360px;min-width:0;display:grid;gap:8px;justify-items:start}
+#mpCv{display:block;width:100%;max-width:520px;height:auto}
+#mpStat{font:600 14px/1.25 var(--disp);letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}#mpStat.ok{color:#21d97e}
+.mpNote{font:500 13.5px/1.4 var(--disp);color:var(--dim)}.mpNote b{color:var(--ink);font-family:var(--mono);font-weight:500;font-size:12.5px;overflow-wrap:anywhere}

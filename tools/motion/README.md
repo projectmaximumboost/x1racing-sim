@@ -67,6 +67,22 @@ The helper only listens on `127.0.0.1`, so other machines can't connect to it. I
 
 ---
 
+## The Motion seat panel
+
+The sim's menu has a **Motion seat** button. Its panel does what `?motion` does, without editing the address, and the settings are remembered in that browser:
+
+| Setting | Choices | What it does |
+|---|---|---|
+| Motion seat | Off / On | Links to the helper and starts sending. `?motion` on the address still switches it on too. |
+| Pitch intensity, Roll intensity | 25 / 50 / 75 / 100% | Scales `pitchCmd` and `rollCmd`. |
+| Yaw | Off / On | Off: the seat turns back to face forward and stays there. |
+| Your screen is | On the rig / Fixed in front | On the rig (or a headset): the seat follows the heading all the way round. Fixed in front: the seat must keep facing the screen, so yaw swings into each turn and washes out (see [Yaw](#yaw)). |
+| Helper port | 4580 | The helper's `--port`. |
+
+The panel also shows what the seat is being told, live: a horizon for pitch and roll, a compass needle for yaw, the three commands as bars, and whether the helper is linked. **Level seat** parks pitch and roll for a moment. The sim carries on behind the panel, so you can watch the SI fly a lap and check the rig. In a headset, the VR menu has a Motion seat on/off button.
+
+---
+
 ## Packet format
 
 **100 packets per second**, whatever the display's frame rate. 72 bytes, **little-endian**.
@@ -159,13 +175,14 @@ rollCmd  = tanh( 0.90 · roll  / 40°     −  0.60 · sway  / 0.35 g )
 
 ### Yaw
 
-The yaw axis is assumed to turn without limit, so the seat follows the craft's heading directly. There is no washout.
+There are two yaw modes, chosen by where the screen is (the Motion seat panel). **Screen on the rig**, or a headset (the default): the yaw axis is assumed to turn without limit, so the seat follows the craft's heading directly, with no washout:
 
 - **Zero** is the heading the craft had when the link came up, sitting on the pad.
 - **`yawCmd`** is that angle as −1 … 1 for −180° … 180°. It wraps: flying through 180° it steps from +1 to −1, which is the same seat position. Use it with rig software that has a 360° or wrap setting.
 - **`yawDeg`** is the same angle in degrees and never wraps. A clockwise lap adds 360. Use it for a controller that wants a running angle (a slip-ring platform driven by a stepper or servo).
 - The seat turns at **120° per second at most**, and always the short way round. A reset slews it to the new heading and never snaps it.
-- A rig with limited yaw travel should not use these. It needs a washout on the raw yaw rate (offset 56) instead.
+
+**Screen fixed in front:** the seat has to keep facing the screen, so yaw is a washout instead. The seat swings in the direction of a turn as the turn starts, then drifts back to centre while the turn is held (a 2 s washout of the yaw rate), and never goes past 20° either way. `yawCmd` and `yawDeg` keep their scales, so 20° is `yawCmd` 0.11. Use this mode for any rig with limited yaw travel.
 
 On a simulated SI lap:
 

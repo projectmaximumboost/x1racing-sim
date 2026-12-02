@@ -717,6 +717,89 @@ const checks = {
     await ctx.close();
   },
 
+  // The Motion seat panel: opens from the menu, switches the output on without ?motion, scales pitch and roll, and with
+  // the screen fixed in front yaw swings and washes out instead of following the heading; settings are remembered
+  async motionpanel(b) {
+    const { page, errors, ctx } = await H.open(b, GP);
+    await H.startSI(page);
+    await page.click('#bMotion');
+    await page.waitForTimeout(200);
+    const fly = (cfg, secs) =>
+      page.evaluate(
+        ([cfg, secs]) => {
+          const x = __x1,
+            M = x.MOTION;
+          Object.assign(M.cfg, cfg);
+          M.ws = { readyState: 1, bufferedAmount: 0, send() {}, close() {} };
+          M.ok = true;
+          M.retry = 1e15;
+          M.psi0 = null;
+          M.yd = M.yw = M.pc = M.rc = 0;
+          x.G.paused = true;
+          x.reset('demo');
+          x.G.paused = false;
+          let now = performance.now(),
+            mp = 0,
+            mr = 0,
+            my = 0,
+            ys = 0,
+            ly = 0;
+          for (let fr = 0; fr < 60 * secs; fr++) {
+            for (let k = 0; k < 3; k++) {
+              x.simStep();
+              mp = Math.max(mp, Math.abs(M.pc));
+              mr = Math.max(mr, Math.abs(M.rc));
+              my = Math.max(my, Math.abs(M.yd));
+            }
+            ys = Math.max(ys, Math.abs(M.yd - ly));
+            ly = M.yd;
+            now += 15;
+            x.motionTick(now);
+          }
+          x.G.paused = true;
+          return { mp, mr, my, ys, end: M.yd };
+        },
+        [cfg, secs],
+      );
+    let r = await page.evaluate(() => ({
+      open: !document.getElementById('mp').hidden,
+      on: __x1.MOTION.on,
+      paused: __x1.G.paused,
+      w: document.documentElement.scrollWidth <= innerWidth,
+    }));
+    ok(r.open && !r.on && !r.paused && r.w, 'the menu button opens the panel, motion still off, the sim not paused');
+    await page.click('#mp button[data-k="on"][data-v="true"]');
+    await page.click('#mp button[data-k="roll"][data-v="0.5"]');
+    await page.click('#mp button[data-k="screen"][data-v="fixed"]');
+    r = await page.evaluate(() => ({
+      on: __x1.MOTION.on,
+      cfg: __x1.MOTION.cfg,
+      saved: JSON.parse(localStorage.getItem('x1motion')),
+      stat: document.getElementById('mpStat').textContent,
+    }));
+    ok(r.on && r.cfg.roll === 0.5 && r.cfg.screen === 'fixed', 'the panel switches motion on and sets roll and the screen', JSON.stringify(r.cfg));
+    ok(r.saved.on === true && r.saved.roll === 0.5 && r.saved.screen === 'fixed', 'and saves the settings');
+    const full = await fly({ pitch: 1, roll: 1, yaw: true, screen: 'rig' }, 75);
+    const half = await fly({ pitch: 0.5, roll: 0.5, yaw: true, screen: 'fixed' }, 75);
+    const off = await fly({ pitch: 1, roll: 1, yaw: false, screen: 'rig' }, 20);
+    ok(full.my > 150, 'screen on the rig: yaw follows the heading round', full.my.toFixed(0) + ' deg');
+    ok(
+      near(half.mr, full.mr / 2, 0.03) && near(half.mp, full.mp / 2, 0.03),
+      '50% halves pitch and roll',
+      [full.mp, half.mp, full.mr, half.mr].map((v) => v.toFixed(2)).join(' '),
+    );
+    ok(half.my > 4 && half.my <= 20, 'screen fixed in front: yaw swings into turns, never past 20 deg', half.my.toFixed(1) + ' deg');
+    ok(half.ys <= 1.81 && full.ys <= 1.81, 'yaw never faster than 120 deg/s', half.ys.toFixed(2) + ', ' + full.ys.toFixed(2) + ' deg a frame');
+    ok(off.my < 0.01, 'yaw off: the seat stays facing forward', off.my.toFixed(3));
+    await page.screenshot({ path: '/tmp/cap/motionpanel.png' }).catch(() => {});
+    await page.click('#mp button[data-k="on"][data-v="false"]');
+    await page.click('#mpX');
+    r = await page.evaluate(() => ({ open: !document.getElementById('mp').hidden, on: __x1.MOTION.on }));
+    ok(!r.open && !r.on, 'Off and Back');
+    ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
+    await ctx.close();
+  },
+
   // Motion end to end: the real helper, a real WebSocket, UDP out at a steady rate
   async link(b) {
     const port = 4580 + Math.floor(Math.random() * 200),
