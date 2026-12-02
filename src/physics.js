@@ -179,7 +179,21 @@ const X1P = (() => {
   }
   const thetaTrim = (V) => (V < 60 ? lerp(6.2, -1.0, V / 60) : lerp(-1, -3.2, Math.min(1, (V - 60) / 25))); // hover 6.2 up -> -3.2 at 150 mph (fan-tilt trim)
 
-  const nAvail = (V) => clamp(1.32 + (V - 30) * 0.03, 1.25, 2.5);
+  /* load factor the flight computer lets the bank ask for. At speed it is the old allowance (more than can be held for
+     long: the wing and the lift fans give it for a turn and the height-hold eases the bank if the machine starts to sink).
+     Below 45 m/s it is what the machine can sustain, level, at its power (tests/thrust_map.js, a 2 degree margin): the
+     lift fans carry most of the g there, so the bank is a power limit, and boost (b, 0..1) buys a lot more of it. */
+  const NV_V = [0, 20, 25, 30, 35, 40, 45],
+    NV_0 = [1.2, 1.25, 1.32, 1.38, 1.4, 1.45, 1.5],
+    NV_B = [1.2, 1.39, 1.62, 1.62, 1.62, 1.7, 1.7];
+  const nvTab = (T, V) => {
+    const x = clamp(V, 0, 45);
+    let i = 0;
+    while (i < NV_V.length - 2 && x > NV_V[i + 1]) i++;
+    return lerp(T[i], T[i + 1], (x - NV_V[i]) / (NV_V[i + 1] - NV_V[i]));
+  };
+  const nAvail = (V, b = 0) =>
+    Math.max(clamp(1.32 + (V - 30) * 0.03, 1.25, 2.5), lerp(nvTab(NV_0, V), nvTab(NV_B, V), clamp(b, 0, 1)));
   /* flight computer: same path for the human stick and the SI pilot.
    cmd: roll,pitch,yaw,climb [-1,1]; throttle [0,1]; boost; altHold; optional phiC, thetaOff (rad), altTarget */
   function fbw(s, cmd, dt, grd) {
@@ -189,7 +203,10 @@ const X1P = (() => {
       m = C.mass0 - C.fuelKg + s.fuel;
     const vUp = -s.v[2],
       h = -s.p[2];
-    const phiMax = Math.min(lerp(22, 72, sf) * D2R, Math.acos(1 / nAvail(V)));
+    // boostBank (the pilot's stick): boost buys extra bank, eased in and out over about 1.5 s so a boost that ends
+    // mid-turn lets the bank back gently instead of snatching it away
+    s.nB = clamp((s.nB || 0) + clamp((s.soc > 0.002 ? clamp(+cmd.boost || 0, 0, 1) : 0) - (s.nB || 0), -0.7 * dt, 0.7 * dt), 0, 1);
+    const phiMax = Math.min(lerp(22, 72, sf) * D2R, Math.acos(1 / nAvail(V, cmd.boostBank ? s.nB : 0)));
     const altErr = cmd.altHold !== false ? (cmd.altTarget !== undefined ? cmd.altTarget : s.hT) - h : 0,
       sag = clamp(1 - (altErr - 1.5) / 7, 0.5, 1);
     let phiC = cmd.phiC !== undefined ? cmd.phiC : cmd.roll * phiMax;
@@ -296,7 +313,8 @@ const X1P = (() => {
     d[3] -= tw;
     for (let k = 0; k < 4; k++) d[k] = clamp(d[k], 0, 2 * C.rotorMax);
     // extreme stick only: mix in pusher thrust vectoring from 70 % to full yaw input
-    const yawEx = clamp((Math.abs(cmd.yaw || 0) - 0.7) / 0.3, 0, 1),
+    // (pushYaw: the SI asks for the pushers' differential in hard turns, to help the nose round)
+    const yawEx = Math.max(clamp((Math.abs(cmd.yaw || 0) - 0.7) / 0.3, 0, 1), cmd.pushYaw || 0),
       dp = clamp((tau[2] * 0.5) / (2 * 0.45), -1800, 1800) * yawEx,
       base = Math.max(pushDem, Math.abs(dp));
     const pd = [clamp(base + dp, pmin, C.pusherMax), clamp(base - dp, pmin, C.pusherMax)];
@@ -346,6 +364,7 @@ const X1P = (() => {
       pd[1] *= f;
     }
     s.Pdemand = (Pl + Pp) / HP;
+    s.Pask = (Pl0 + Pp) / HP; // what was asked for, before the governor (Pdemand is after it has shorted the lift fans)
     // spools: thrust = max * cmd^2, 0.15 s first-order lag on cmd
     const k = 1 - Math.exp(-dt / C.tau),
       sh = [];
@@ -523,12 +542,100 @@ const X1P = (() => {
     };
 
   /* ---------- course ---------- */
+  /* A course given as a ready-made closed 3D line (def.path(): [[x, y, z], ...], evenly spaced and starting at the
+     gate) instead of turning circles round spires: the stacked HAPPYPLACE loops, whose one closed line is the whole
+     four-lap cycle (two laps low, two laps high). Curvature and the speed plan are worked out the same way. */
+  function pathCourse(def, spires, gate, gm, hd) {
+    const raw = def.path(),
+      n = raw.length,
+      P = raw.map((q) => ({ x: q[0], y: q[1], z: q[2] }));
+    let L = 0;
+    for (let i = 0; i < n; i++) {
+      const a = P[i],
+        b = P[(i + 1) % n];
+      L += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    const S = L / n;
+    for (let i = 0; i < n; i++) {
+      const a = P[(i + n - 4) % n],
+        b = P[i],
+        c = P[(i + 4) % n];
+      const ux = b.x - a.x,
+        uy = b.y - a.y,
+        vx = c.x - b.x,
+        vy = c.y - b.y;
+      P[i].k =
+        (ux * vy - uy * vx) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy) * Math.hypot(c.x - a.x, c.y - a.y)) / 2 || 1);
+      P[i].s = i * S;
+    }
+    for (let pass = 0; pass < 8; pass++) {
+      const q = P.map((p) => p.k);
+      for (let i = 0; i < n; i++) P[i].k = (q[(i + n - 1) % n] + 2 * q[i] + q[(i + 1) % n]) / 4;
+    }
+    // each marker: its nearest point on the first lap of the line (the laps lie on top of each other)
+    const lap = def.lapN || n;
+    spires.forEach((sp) => {
+      let b = 1e12,
+        bi = 0;
+      for (let i = 0; i < lap; i++) {
+        const d = (P[i].x - sp.x) ** 2 + (P[i].y - sp.y) ** 2;
+        if (d < b) {
+          b = d;
+          bi = i;
+        }
+      }
+      sp.pi = bi;
+      sp.minD = Math.sqrt(b);
+      const p = P[bi],
+        q = P[(bi + 2) % n],
+        o = P[(bi + n - 2) % n],
+        l = Math.hypot(q.x - o.x, q.y - o.y);
+      sp.tan = [(q.x - o.x) / l, (q.y - o.y) / l];
+      const d = Math.hypot(p.x - sp.x, p.y - sp.y) || 1;
+      sp.out = [(p.x - sp.x) / d, (p.y - sp.y) / d];
+      sp.sideOK = (sp.tan[0] * -sp.out[1] + sp.tan[1] * sp.out[0]) * (sp.side === 'L' ? 1 : -1);
+    });
+    const vmax = def.vmax || 84,
+      fac = def.alatFac || 0.92;
+    const vc = P.map((p, i) => {
+      const k = Math.max(Math.abs(p.k), 1e-4);
+      let v = def.vcap ? Math.min(vmax, def.vcap(i)) : vmax; // vcap: a slower stretch (a change of level in a turn)
+      for (let it = 0; it < 30; it++) {
+        const nn = nAvail(v),
+          a = G * Math.sqrt(nn * nn - 1) * fac;
+        v = lerp(v, Math.min(def.vcap ? Math.min(vmax, def.vcap(i)) : vmax, Math.sqrt(a / k)), 0.5);
+      }
+      return v;
+    });
+    const acc = (v) => Math.max(0.8, (def.acc || 5) * (1 - (v / 86) ** 2)),
+      brk = def.brk || 7;
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < 2 * n; i++) {
+        const a = i % n,
+          b = (a + 1) % n;
+        vc[b] = Math.min(vc[b], Math.sqrt(vc[a] ** 2 + 2 * acc(vc[a]) * S));
+      }
+      for (let i = 2 * n; i > 0; i--) {
+        const b = i % n,
+          a = (b + n - 1) % n;
+        vc[a] = Math.min(vc[a], Math.sqrt(vc[b] ** 2 + 2 * brk * S));
+      }
+    }
+    let lapPlan = 0;
+    for (let i = 0; i < n; i++) {
+      P[i].v = vc[i];
+      lapPlan += S / vc[i];
+    }
+    lapPlan *= lap / n; // one lap, not the whole cycle
+    return { spires, gate, P, L, S, n, lapPlan, gm, hd, def };
+  }
   function buildCourse(def) {
     const sc = def.scale || 1,
       spires = def.spires.map((s, i) => ({ ...s, x: s.x * sc, y: s.y * sc, R: s.R * sc, idx: i })),
       gate = def.gate;
     const gm = [(gate.a[0] + gate.b[0]) / 2, (gate.a[1] + gate.b[1]) / 2],
       hd = [Math.cos(gate.hdg), Math.sin(gate.hdg)];
+    if (def.path) return pathCourse(def, spires, gate, gm, hd);
     // belt-and-pulley line: every spire sits inside a turning circle; straights are the common tangents
     const nodes = [
       { c: [...gm], R: 1, s: 1, alt: gate.alt, fixed: true },
@@ -773,8 +880,10 @@ const X1P = (() => {
           py = s.p[0];
         if (this.i < 0) {
           let b = 1e12;
+          const zw = course.def.path ? 1 : 0, // stacked laps: the nearest in height as well
+            ph = -s.p[2];
           P.forEach((p, i) => {
-            const d = (p.x - px) ** 2 + (p.y - py) ** 2;
+            const d = (p.x - px) ** 2 + (p.y - py) ** 2 + zw * (p.z - ph) ** 2;
             if (d < b) {
               b = d;
               this.i = i;
@@ -825,20 +934,25 @@ const X1P = (() => {
         if (this.out === undefined) this.out = Math.hypot(px - pd0.x, py - pd0.y) < 150 ? 0 : wps.length;
         let wp = null;
         if (this.out < wps.length) {
-          wp = { x: wps[this.out][0], y: wps[this.out][1] };
-          if (Math.hypot(wp.x - px, wp.y - py) < 60) {
+          wp = { x: wps[this.out][0], y: wps[this.out][1], v: wps[this.out][2] };
+          const dw = Math.hypot(wp.x - px, wp.y - py),
+            // wpPass: a waypoint also counts once it is abeam or behind, within that range
+            pass = course.def.wpPass && dw < course.def.wpPass && (wp.x - px) * s.v[1] + (wp.y - py) * s.v[0] < 0;
+          if (dw < (course.def.wpR || 60) || pass) {
             this.out++;
             if (this.out >= wps.length) {
               let b = 1e12;
+              const zw = course.def.path ? 1 : 0;
               for (let i = 0; i < n; i++) {
-                const d = (P[i].x - px) ** 2 + (P[i].y - py) ** 2;
+                const d = (P[i].x - px) ** 2 + (P[i].y - py) ** 2 + zw * (P[i].z + s.p[2]) ** 2;
                 if (d < b) {
                   b = d;
                   this.i = i;
                 }
               }
               wp = null;
-            } else wp = { x: wps[this.out][0], y: wps[this.out][1] };
+              this.joinI = this.i; // joinV (below) holds until the gate
+            } else wp = { x: wps[this.out][0], y: wps[this.out][1], v: wps[this.out][2] };
           }
         }
         const L = clamp(2 * V, 80, 190),
@@ -869,7 +983,8 @@ const X1P = (() => {
         let he = Math.atan2(tx, ty) - hv;
         he = Math.atan2(Math.sin(he), Math.cos(he));
         const ff = P[(this.i + Math.round((V * 0.68) / S)) % n].k;
-        const al = -ff * V * V + 0.85 * V * Math.sin(he) - clamp(0.22 * ex, -7, 7);
+        const xg = course.def.xtrack || [0.22, 7], // cross-track gain and limit
+          al = -ff * V * V + 0.85 * V * Math.sin(he) - clamp(xg[0] * ex, -xg[1], xg[1]);
         let alc = al;
         if (wp) {
           let e = Math.atan2(wp.x - px, wp.y - py) - hv;
@@ -881,17 +996,52 @@ const X1P = (() => {
           const pc = Math.atan(clamp(alc, -19, 19) / G);
           this.pc = (this.pc || 0) + clamp(pc - (this.pc || 0), -1.05 * dt, 1.05 * dt);
           cmd.phiC = this.pc;
+          // pushAssist: past 25 degrees of bank the rear pushers' differential thrust helps the turn, fully by 37
+          if (course.def.pushAssist && !wp) cmd.pushYaw = clamp((Math.abs(this.pc) - 25 * D2R) / (12 * D2R), 0, 1);
         }
-        const vr = wp ? 52 : P[(this.i + Math.round((Math.max(V, 10) * 0.75) / S)) % n].v,
+        // pAvg: hold the average power while racing. The speed plan is then only the turns' limit; the SI's top speed
+        // is trimmed slowly (about a 15 s average) so the power averages pAvg, and the turns are flown no faster.
+        let vtop = 1e9;
+        if (course.def.pAvg && !wp) {
+          const tgt = course.def.pAvg;
+          // (the average starts at the target, not at the first sample: joining the line mid-turn on boost would otherwise
+          // read as a 1,900 hp average and pull the top speed right down for the first lap)
+          this.pAv = this.pAv === undefined ? tgt : this.pAv + ((s.P - this.pAv) * dt) / 15;
+          this.vtop = clamp((this.vtop || course.def.vRace || 32) + dt * 0.6 * ((tgt - this.pAv) / tgt) * 10, 20, 80);
+          vtop = this.vtop;
+        }
+        // joinV: from the hand-over to the line until the first gate, no faster than this (the out lap's end is not a race)
+        const lapLen = course.def.lapN || n, // points a lap (path courses: lapN)
+          joining =
+            course.def.joinV && this.joinI !== undefined && (this.i - this.joinI + n) % n < lapLen - (this.joinI % lapLen) - 2;
+        const vr0 = wp ? wp.v || course.def.outV || 52 : // (an out-lap waypoint may give its own speed: [x, y, v])
+           Math.min(vtop, P[(this.i + Math.round((Math.max(V, 10) * (course.def.siLook || 0.75)) / S)) % n].v);
+        const vr = joining ? Math.min(vr0, course.def.joinV) : vr0,
           e = vr - Math.hypot(...s.v);
-        cmd.throttle = e > 0 ? 1 : clamp(1 + e / 5, 0, 1);
+        cmd.throttle = e > 0 ? 1 : clamp(1 + e / (course.def.thrBand || 5), 0, 1);
         cmd.thetaOff = e < -1 ? clamp(-(e + 1) * 3, 0, 18) * D2R : e > 1 ? -clamp((e - 1) * 1.0, 0, 7) * D2R : 0;
-        cmd.thetaOff *= Math.cos(s.phi) ** 2;
-        cmd.altTarget = wp ? 14 : Math.max(P[(this.i + Math.round((V * 0.8) / S)) % n].z, grd + 8);
+        cmd.thetaOff *= Math.cos(s.phi) ** (course.def.cosPow ?? 2);
+        /* speedFF: in a banked turn the lift fans carry the extra g, and the rear pair's 10 degree forward cant turns part of
+           that lift into forward thrust: with the pushers idle and the nose level the machine still gains about 0.5 m/s2 in
+           a 40 degree bank (tests/thrust_map.js). The nose comes up with the load factor to cancel it, so the speed the SI
+           asks for is the speed it gets through the turn. */
+        if (course.def.speedFF && !wp && V > 15)
+          cmd.thetaOff += clamp(course.def.speedFF * (1 / Math.max(Math.cos(s.phi), 0.4) - 1), 0, 8) * D2R;
+        cmd.altTarget = wp ? course.def.outAlt || 14 : Math.max(P[(this.i + Math.round((V * 0.8) / S)) % n].z, grd + 8);
 
         if (s.soc < 0.1) this.boost = false;
         else if (s.soc > 0.22) this.boost = true;
-        cmd.boost = this.boost && s.Pdemand > 1500;
+        // siBoostBank: boost is latched, not switched step by step: on when the power asked for passes the engine's 1,500 hp or the turn
+        // wants more bank than can be held without it, off only once neither has been so for 0.8 s. (The bank the flight
+        // computer allows depends on boost; chattering it would snatch the bank away mid-turn.)
+        {
+          const want = (s.Pask || s.Pdemand) > 1500 || Math.abs(this.pc || 0) > Math.acos(1 / nAvail(s.V, 0)) + 2 * D2R;
+          this.bT = want ? 0 : (this.bT || 0) + dt;
+          this.bOn = this.boost && (want || (this.bOn && this.bT < 0.8));
+        }
+        // (courses without siBoostBank keep the plain rule they were tuned with: boost while over 1,500 hp)
+        cmd.boost = course.def.siBoostBank ? this.bOn : this.boost && s.Pdemand > 1500;
+        cmd.boostBank = !!course.def.siBoostBank;
         return cmd;
       },
     };
@@ -971,10 +1121,14 @@ const X1P = (() => {
           thr = 0;
           thOff = V > 4 ? b * lerp(12, 24, sf) : b * 16;
         }
-        // hard turn (bank or yaw stick past 30 %): back the pushers off to the 10 % cooling flow and take the nose-down out by
-        // full stick, so the speed bleeds and the radius tightens, and the fans get the power to carry the extra g. The speed
-        // being held is re-latched to whatever comes out of the turn, so it does not power back up to the entry speed.
-        const cut = clamp((turn - 0.3) / 0.55, 0, 1) * sf;
+        // hard turn (bank or yaw stick held past 85 %, at the stop by full stick, and the speed stick not pushed forward): back
+        // the pushers off to the 10 % cooling flow and take the nose-down out, so the speed bleeds and the radius tightens, and
+        // the fans get the power to carry the extra g. At full stick the bank is already the most the machine can hold at
+        // that speed, so pinning it means "tighter": slower is tighter (the bank allowed falls with the speed, but not as fast
+        // as the speed squared), down to about 20 m/s, where the bleed stops. Short of the stop, or with the speed stick forward, a turn is flown at
+        // the speed asked for: the pilot's speed intent wins. The speed being held is re-latched to whatever comes out of
+        // the turn, so it does not power back up to the entry speed.
+        const cut = stk > 0 ? 0 : clamp((turn - 0.85) / 0.13, 0, 1) * sf * clamp((V - 20) / 4, 0, 1);
         if (cut > 0) {
           thr *= 1 - cut;
           if (thOff < 0) thOff *= 1 - cut;

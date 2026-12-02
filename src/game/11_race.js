@@ -15,6 +15,7 @@ function lateralCheck() {
   // spire contact: X1 inflatable profile, plus 2.4 m half-span allowance
   const t = performance.now();
   for (const o of spireObjs) {
+    if (o.noHit) continue; // drone markers: the HAPPYPLACE rules handle contact
     const d = Math.hypot(o.x - x, o.y - y);
     if (d < 14 && h < SPIRE_H + 1 && d < spireR(h - 1.6) + 2.5 && t - G.lastHit > 1800) {
       G.lastHit = t;
@@ -46,6 +47,7 @@ function lateralCheck() {
   // start / finish: eastbound across x=0 between the checkered spires
   const ga = DEF.gate.a[1],
     gb = DEF.gate.b[1];
+  if (EPC_ON && !s.crash) epcRules(x, y, h);
   if (G.prevE < 0 && x >= 0 && y > ga && y < gb) {
     if (!G.running) {
       G.running = true;
@@ -58,6 +60,7 @@ function lateralCheck() {
       G.prevAlong = undefined;
       sfx('gate');
       banner('LAP 1', 'Timing started', 1100);
+      if (EPC_ON) epcLap();
     } else {
       const raw = G.lapT,
         t2 = raw + G.pen,
@@ -74,7 +77,7 @@ function lateralCheck() {
           1900,
           t2 <= best + 1e-6 ? '#21d97e' : '',
         );
-      else banner('LAP VOID', G.void ? 'Recovered by the marine crew' : 'Missed a spire', 1600, '#ff3b3b');
+      else banner('LAP VOID', G.void ? G.voidWhy || 'Recovered by the marine crew' : 'Missed a spire', 1600, '#ff3b3b');
       G.lap++;
       G.lapT = 0;
       G.pen = 0;
@@ -83,6 +86,7 @@ function lateralCheck() {
       G.maxV = 0;
       G.prevAlong = undefined;
       G.demoLaps++;
+      if (EPC_ON) epcLap();
       if (G.mode === 'demo' && G.demoLaps >= 4 && !G.assist) {
         reset('demo');
       }
@@ -111,6 +115,7 @@ function recover() {
   for (let k = 0; k < 8; k++) n.spool[k] = 0.72;
   G.s = n;
   G.void = true;
+  G.voidWhy = null;
   G.si = X.makeSI(course);
   G.si.t = 5;
   G.idx = i;

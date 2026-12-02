@@ -1,7 +1,8 @@
 /* ---------- opening sequence ----------
    The sim opens on a produced title sequence instead of starting straight away: the flags, the machine on the pad, then the
    ships and spires in broadcast-style shots with fades, letterbox and lower-third captions. The sim is held still meanwhile.
-   Any key, click, tap or controller button starts it: the camera cuts to the chase view, the wings unfold and SI flies.
+   Any key, click, tap or controller button opens CHOOSE YOUR WORLD (23_worlds.js); picking this page's world starts it:
+   the camera cuts to the chase view, the wings unfold and SI flies.
    ~ (the key left of 1) resets everything and comes back here. */
 const INTRO = { i: 0, t: 0, cap: -1, fade: -1, padDown: false, v: new THREE.Vector3(), c: new THREE.Vector3() };
 $('introLogo').src = X1LOGO;
@@ -41,9 +42,10 @@ const CLIP = {
   play: null,
 };
 // the SI's second lap passes turn 3 about 103.5 s after leaving the pad (the first lap at 43 s): record 88 to 110 s
+// (the HAPPYPLACE page records its own stretch, the climb through the danger zone at the end of lap 2: EPC_CLIP)
 const CLIP_DT = 1 / 60,
-  CLIP_FROM = 88,
-  CLIP_TO = 110;
+  CLIP_FROM = EPC_ON ? EPC_CLIP.from : 88,
+  CLIP_TO = EPC_ON ? EPC_CLIP.to : 110;
 function clipRecord() {
   if (CLIP.ready || CLIP.t >= CLIP_TO) return;
   if (!CLIP.s) {
@@ -53,11 +55,12 @@ function clipRecord() {
     CLIP.si = X.makeSI(course);
   }
   const s = CLIP.s,
-    t3 = SP[2],
+    t3 = EPC_ON ? EPC_CLIP.pt : SP[2],
     every = Math.round(CLIP_DT / DT);
   for (let n = 0; n < 1200 && CLIP.t < CLIP_TO; n++) {
     const u = X.fbw(s, CLIP.si.step(s, DT, PAD.h), DT, groundH(s));
     X.step(s, u, DT, env);
+    if (EPC_ON) epcClipStep(s, CLIP.si);
     CLIP.t += DT;
     if (CLIP.t < CLIP_FROM) continue;
     if (Math.round(CLIP.t / DT) % every === 0) {
@@ -175,7 +178,7 @@ function introPre() {
   } else if (INTRO.pad && G.s === CLIP.play) G.s = INTRO.pad;
 }
 // each shot: duration, caption, whether it needs the ships, and where the camera is at progress u (0..1)
-const SHOTS = [
+const SHOTS = EPC_ON ? EPC_SHOTS : [
   {
     T: 8,
     cap: () => ['FREEDOM AT EVERY TURN', ''],
@@ -462,8 +465,12 @@ function introPad() {
     for (const p of navigator.getGamepads ? navigator.getGamepads() : [])
       if (p && p.connected && p.buttons.some((b) => b.pressed)) any = true;
   } catch (e) {}
+  if (WM.open) return worldsPad();
   if (any) INTRO.padDown = true;
-  else if (INTRO.padDown) introStart();
+  else if (INTRO.padDown) {
+    INTRO.padDown = false;
+    worldsOpen();
+  }
 }
 addEventListener(
   'keydown',
@@ -472,6 +479,7 @@ addEventListener(
     if (e.code === 'Backquote' && !typing) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      worldsClose();
       introGo();
       return;
     }
@@ -479,13 +487,13 @@ addEventListener(
       if (['Meta', 'Control', 'Alt'].includes(e.key)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.repeat) introStart();
+      worldsKey(e); // the first key opens CHOOSE YOUR WORLD (23_worlds.js), which then takes the keys
     }
   },
   { capture: true },
 );
 $('intro').addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  introStart();
+  worldsOpen();
 });
 introShow(true);

@@ -45,6 +45,7 @@ function simStep() {
       thetaOff: a.thetaOff,
       noPushTilt: a.noPushTilt,
       boost: a.boost,
+      boostBank: true, // holding boost buys more bank at low and middle speeds (the flight computer eases it in and out)
       altHold: G.altHold,
     };
     if (G.liftReq && -s.p[2] > grd + 9) G.liftReq = false;
@@ -171,7 +172,7 @@ function tick(now) {
   LERP.a = n ? clamp(acc / DT, 0, 1) : LERP.a;
   if (G.s.crash) {
     const c = G.s.crash,
-      hard = c === 'ship' || c === 'tower';
+      hard = c === 'ship' || c === 'tower' || c === 'park';
     G.s.crash = null;
     MOTION.crash = true;
     sfx(hard ? 'hit' : 'splash');
@@ -179,6 +180,7 @@ function tick(now) {
     recover();
     if (c === 'ship') banner('SHIP STRIKE', 'Marine crew reset. Lap void.', 1700, '#ff3b3b');
     if (c === 'tower') banner('LAUNCH TOWER STRIKE', 'Pad crew reset. Lap void.', 1700, '#ff3b3b');
+    if (c === 'park') banner('STRUCTURE STRIKE', 'Marshals reset. Lap void.', 1700, '#ff3b3b');
   }
   G.maxV = Math.max(G.maxV, G.s.V);
   G.idx = nearestFwd();

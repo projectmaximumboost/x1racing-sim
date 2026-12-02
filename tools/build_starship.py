@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Build the standalone Starship launch page from the sim's own environment files plus src/starship/.
+"""Build the standalone Starship launch page from the sim's own environment files plus src/worlds/starbase/.
 
   dist/X1_Starship_Launch_standalone.html   one file: opens straight in a browser (tower pack embedded)
   dist/X1_Starship_Launch.html              page content only (for the Claude artifact host)
   dist/X1_SkyRacer_Starship.glb             the tower pack, for the sim to fetch when it is integrated
 
 Environment, unchanged from src/game: core, renderer + sky, water, textures, spires, shore and paddock, cruise ships
-(only if X1_SkyRacer_Ships.bin sits beside the page), twilight. New: src/starship/01_stubs.js (race-only names the
-environment touches), 26_starship.js (tower, chopsticks, vehicles, flight script: written against the sim's names so
+(only if X1_SkyRacer_Ships.bin sits beside the page), twilight. New: src/worlds/starbase/01_stubs.js (race-only names the
+environment touches), 26_tower.js (tower, chopsticks, vehicles, flight script: written against the sim's names so
 it drops into src/game as is), 90_seq.js (cameras, controls, loop). Same checks as tools/build.py.
 Run from anywhere: python3 tools/build_starship.py"""
 import base64, os, re, shutil, subprocess, sys, tempfile
@@ -15,9 +15,9 @@ import base64, os, re, shutil, subprocess, sys, tempfile
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 rd = lambda p: open(os.path.join(R, p), encoding="utf-8").read()
 ENV = ["00_core.js", "01_renderer_sky.js", "02_water.js", "03_textures.js", "04_spires.js", "05_land.js", "14_ships.js", "22_twilight.js"]
-parts = [("src/game/" + f, rd("src/game/" + f)) for f in ENV[:1]] + [("src/starship/01_stubs.js", rd("src/starship/01_stubs.js"))]
+parts = [("src/game/" + f, rd("src/game/" + f)) for f in ENV[:1]] + [("src/worlds/starbase/01_stubs.js", rd("src/worlds/starbase/01_stubs.js"))]
 parts += [("src/game/" + f, rd("src/game/" + f)) for f in ENV[1:]]
-parts += [("src/starship/" + f, rd("src/starship/" + f)) for f in ("26_starship.js", "90_seq.js")]
+parts += [("src/worlds/starbase/" + f, rd("src/worlds/starbase/" + f)) for f in ("26_tower.js", "90_seq.js")]
 game = "(()=>{'use strict';\n" + "\n".join(s for _, s in parts) + "\n})();\n"
 phys = re.sub(r"if\s*\(typeof module\s*!==\s*['\"]undefined['\"]\)\s*module\.exports\s*=\s*X1P;", "", rd("src/physics.js"))
 course = re.sub(r"if\s*\(typeof module\s*!==\s*['\"]undefined['\"]\).*", "", rd("src/course.js"))
@@ -45,7 +45,7 @@ if not os.path.exists(glbp):
     sys.exit("dist/X1_SkyRacer_Starship.glb is missing: python3 -I tools/starship/prep.py starship_tower.glb dist/X1_SkyRacer_Starship.glb")
 glb = base64.b64encode(open(glbp, "rb").read()).decode()
 flag = rd("src/x1flag.b64").strip()
-shell = (rd("src/starship/shell.html").replace("@@CSS@@", rd("src/starship/style.css")).replace("@@LOGO@@", rd("src/logo.b64").strip())
+shell = (rd("src/worlds/starbase/shell.html").replace("@@CSS@@", rd("src/worlds/starbase/style.css")).replace("@@LOGO@@", rd("src/logo.b64").strip())
          .replace("@@X1FLAG@@", flag).replace("@@TITLE@@", "X1 Racing Starship Launch"))
 script = script.replace("@@X1FLAG@@", flag)
 out = shell + '<script id="stglb" type="text/plain">' + glb + "</script>\n<script>" + script + "</script>\n"

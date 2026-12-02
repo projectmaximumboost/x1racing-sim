@@ -1,8 +1,8 @@
 /* ---------- VR menu ----------
-   Y or the menu button (three lines) on the left controller opens it: a panel just below the HUD, tilted up toward you like a dash display. Point with the right
-   controller (a laser shows where), trigger or A to select, B or Y to close; Exit VR is at the bottom. While it is open
-   the sticks and triggers do nothing, and when you are flying the sim holds still (SI keeps flying when you are only
-   watching). */
+   Always up in the headset: a panel just below the HUD, tilted up toward you like a dash display. Flying carries on
+   with it there. Point at it with the right controller (a laser shows while you do) and the trigger or A selects;
+   pointing anywhere else, the trigger and A do what they always do. The lower left button pauses and resumes, as do Y
+   and the menu button (three lines) on the left controller; nothing else pauses. Exit VR is beside it. */
 const VM = {
   open: false,
   hover: -1,
@@ -12,7 +12,6 @@ const VM = {
   ray: new THREE.Raycaster(),
   hp: new THREE.Vector3(),
   q: new THREE.Quaternion(),
-  pausedByMenu: false,
 };
 const MW = 1024,
   MH = 760,
@@ -71,7 +70,6 @@ const VMB = () => {
       on: () => !demo,
       a: () => {
         reset('player');
-        vmT(false);
       },
     },
     {
@@ -79,7 +77,6 @@ const VMB = () => {
       on: () => demo,
       a: () => {
         reset('demo');
-        vmT(false);
       },
     },
   ]);
@@ -98,7 +95,6 @@ const VMB = () => {
       l: 'Back to pad',
       a: () => {
         reset(demo ? 'demo' : 'player');
-        vmT(false);
       },
     },
     {
@@ -106,7 +102,6 @@ const VMB = () => {
       ok: () => !demo && foldAtRest(),
       a: () => {
         toggleFold();
-        vmT(false);
       },
     },
     {
@@ -114,7 +109,6 @@ const VMB = () => {
       ok: () => !G.land,
       a: () => {
         handover();
-        vmT(false);
       },
     },
     {
@@ -122,7 +116,6 @@ const VMB = () => {
       ok: () => !demo && !G.land,
       a: () => {
         land();
-        vmT(false);
       },
     },
   ]);
@@ -143,7 +136,6 @@ const VMB = () => {
             ok: () => F9.ready && demo && f9CountOK(),
             a: () => {
               f9Count();
-              vmT(false);
             },
           },
         ]
@@ -162,12 +154,11 @@ const VMB = () => {
     if (it.length) row(526, 58, it);
   }
   row(MH - 150, 70, [
-    { l: 'Resume', pri: 1, a: () => vmT(false) },
+    { l: G.paused ? 'Resume' : 'Pause', pri: 1, a: vmPause },
     {
       l: 'Exit VR',
       ex: 1,
       a: () => {
-        vmT(false);
         const s = renderer.xr.getSession();
         if (s) s.end();
       },
@@ -196,7 +187,7 @@ function vmDraw() {
   c.font = '600 22px "Barlow Condensed",sans-serif';
   c.fillStyle = '#8f97a1';
   c.textAlign = 'right';
-  c.fillText(G.mode === 'demo' ? 'SI PILOT' : 'YOU ARE FLYING', MW - 40, 50);
+  c.fillText(G.paused ? 'PAUSED' : G.mode === 'demo' ? 'SI PILOT' : 'YOU ARE FLYING', MW - 40, 50);
   c.textAlign = 'left';
   c.fillText('VIEW', 40, 200);
   c.fillText('MACHINE', 40, 310);
@@ -242,7 +233,7 @@ function vmDraw() {
   c.font = '500 21px "Barlow Condensed",sans-serif';
   c.fillStyle = '#aab0b8';
   c.fillText(
-    'LEFT   stick yaw / climb · trigger boost · grip land · X alt hold · Y or menu button · click fold',
+    'LEFT   stick yaw / climb · trigger boost · grip land · X alt hold · Y or menu button pause · click fold',
     40,
     MH - 50,
   );
@@ -254,31 +245,25 @@ function vmDraw() {
   mTex.needsUpdate = true;
   VM.dirty = false;
 }
+// shown for the whole VR session (17_vr.js: on entering, off on leaving)
 function vmT(on) {
-  if (on === VM.open) return;
   VM.open = on;
   vMenu.visible = on;
   vLaser.visible = false;
+  vDot.visible = false;
   VM.hover = -1;
-  if (on) {
-    // it stays where it lives, just below the HUD glass
-    inp.roll = inp.pitch = inp.yaw = inp.climb = inp.boost = 0;
-    if (G.mode !== 'demo' && !G.paused) {
-      G.paused = true;
-      VM.pausedByMenu = true;
-    }
-    VM.dirty = true;
-  } else {
-    if (VM.pausedByMenu) {
-      G.paused = false;
-      VM.pausedByMenu = false;
-    }
-  }
+  if (on) vmDraw();
 }
-// each frame while open: aim, hover, select
+function vmPause() {
+  G.paused = !G.paused;
+  VM.dirty = true;
+}
+// each frame in the headset: aim, hover, select. Returns true while the right hand points at the panel: its trigger
+// and A then belong to the menu, not to flying
 function vmInput(L, R, bt, ed) {
   const rc = rightCtl();
-  let hit = -1;
+  let hit = -1,
+    on = false;
   if (rc) {
     rc.updateMatrixWorld(true);
     const o = new THREE.Vector3().setFromMatrixPosition(rc.matrixWorld),
@@ -287,35 +272,35 @@ function vmInput(L, R, bt, ed) {
     vMenu.updateMatrixWorld(true);
     const h = VM.ray.intersectObject(vMenu, false)[0];
     if (!vLaser.parent) rc.add(vLaser);
-    vLaser.visible = true;
-    vLaser.scale.z = h ? h.distance / rc.matrixWorld.getMaxScaleOnAxis() : 1.5;
-    if (h && h.uv) {
+    on = !!(h && h.uv);
+    vLaser.visible = vDot.visible = on;
+    if (on) {
+      vLaser.scale.z = h.distance / rc.matrixWorld.getMaxScaleOnAxis();
       const x = h.uv.x * MW,
         y = (1 - h.uv.y) * MH;
-      vDot.visible = true;
       vDot.position.set((h.uv.x - 0.5) * VMW, ((h.uv.y - 0.5) * VMW * MH) / MW, 0.002);
       hit = VM.btn.findIndex((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-    } else vDot.visible = false;
-  }
+    }
+  } else vLaser.visible = vDot.visible = false;
   if (hit !== VM.hover) {
     VM.hover = hit;
     VM.dirty = true;
   }
-  const pick = () => {
-    const b = VM.btn[VM.hover];
-    if (b && (!b.ok || b.ok())) {
-      b.a();
-      VM.dirty = true;
-    }
-  };
-  ed(R, 'R', 0, pick);
-  ed(R, 'R', 4, pick);
-  ed(R, 'R', 5, () => vmT(false));
-  ed(L, 'L', 5, () => vmT(false));
-  vrMenuKey(L, ed, false);
+  if (on) {
+    const pick = () => {
+      const b = VM.btn[VM.hover];
+      if (b && (!b.ok || b.ok())) {
+        b.a();
+        VM.dirty = true;
+      }
+    };
+    ed(R, 'R', 0, pick);
+    ed(R, 'R', 4, pick);
+  }
   const now = performance.now();
   if (VM.dirty || now - VM.t > 300) {
     VM.t = now;
     vmDraw();
   }
+  return on;
 }

@@ -48,7 +48,8 @@ async function open(browser, file, opts = {}) {
     }
     return route.continue();
   });
-  await page.goto('http://x1.test/' + file + (opts.query || ''));
+  const [f, hash] = file.split('#'); // the world goes after any query: X1_SkyRacer_Sim_standalone.html?motion#kennedy
+  await page.goto('http://x1.test/' + f + (opts.query || '') + (hash ? '#' + hash : ''));
   await page.waitForFunction('window.__x1', null, { timeout: 120000 });
   return { page, errors, ctx };
 }
@@ -56,6 +57,9 @@ async function open(browser, file, opts = {}) {
 // Leave the opening sequence and let the sim settle with the SI flying
 async function startSI(page) {
   await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  // a world's page opens CHOOSE YOUR WORLD on that key, on this page's world: Enter again races here
+  if (await page.evaluate(() => !document.getElementById('worlds').hidden)) await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
   await page.evaluate(() => { if (__x1.G.mode !== 'demo') __x1.reset('demo'); });
 }

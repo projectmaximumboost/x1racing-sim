@@ -20,9 +20,9 @@
 ## Files
 - `tools/starship/prep.py` source GLB (28k tris, 35 MB of textures) -> `dist/X1_SkyRacer_Starship.glb` (1.45 MB): parts split into pad / carriage / armL / armR / qd / booster (+4 grid fins) / ship, hinged nodes, vertex colours, metres, facts in `asset.extras.x1`.
   `python3 -I tools/starship/prep.py starship_tower.glb dist/X1_SkyRacer_Starship.glb`
-- `tools/build_starship.py` builds the page from `src/game` environment files + `src/starship/`.
-- `src/starship/26_starship.js` the tower, mechanisms, flight script, plumes, smoke, sound and collision. Written against the sim's own names (`scene`, `toW`, `DEF`, `SHIP`, `FLAGS`, `banner`, `ac`/`na`), so it drops into `src/game` beside or instead of `26_falcon9.js`: call `stLoad()` where `f9Load` runs, `stTick(dt)` where `f9Tick` runs, and `stHit(x, y, h)` where `f9Hit` is checked.
-- `src/starship/01_stubs.js`, `90_seq.js`, `shell.html`, `style.css`: the standalone page only.
+- `tools/build_starship.py` builds the page from `src/game` environment files + `src/worlds/starbase/`.
+- `src/worlds/starbase/26_tower.js` the tower, mechanisms, flight script, plumes, smoke, sound and collision. Written against the sim's own names (`scene`, `toW`, `DEF`, `SHIP`, `FLAGS`, `banner`, `ac`/`na`), so it drops into `src/game` beside or instead of Kennedy's `26_falcon9.js`: call `stLoad()` where `f9Load` runs, `stTick(dt)` where `f9Tick` runs, and `stHit(x, y, h)` where `f9Hit` is checked.
+- `src/worlds/starbase/01_stubs.js`, `90_seq.js`, `shell.html`, `style.css`: the standalone page only.
 
 ## Performance (same budget as the Falcon 9 pad)
 28k triangles, 3 materials, no textures, 11 nodes; whole scene 36 draw calls. Collision grids (0.8 m cells, grown 1.6 m) build when the browser is idle (about 0.14 s). Vehicles and plumes ignore fog so they stay visible high up.

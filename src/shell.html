@@ -86,7 +86,7 @@
       <tr><td>Sound on or off</td><td>None</td><td>M</td></tr>
       <tr><td>Post best lap to X</td><td>None</td><td>T</td></tr>
       <tr><td>Leaderboard</td><td>None</td><td>B</td></tr>
-    </table><span class="rule" id="touchHelp" hidden>Touch: one stick, under your right thumb. Sideways banks (a hard push is a full-bank turn with the pushers backed off), forward accelerates, centred holds the speed, back brakes. Left thumb holds Boost. Take off, Land and Back to pad are on screen and in the menu.</span><span class="rule f9only">Falcon 9 &amp; Launching Pad model by Aashish_3D on Sketchfab, licensed CC BY 4.0 (reduced in detail for the sim).</span><span class="rule" id="vrHelp" hidden>Meta Quest: press VR. Left hand: stick yaw and climb, trigger boost, grip land, X altitude hold, <b>Y menu</b>, stick click fold. Right hand: stick bank, and forward and back for speed (centred holds it), trigger boost, grip hand over to SI, A take off (or Fly it when watching SI), B next view, stick click path. In the menu point with the right hand and pull the trigger: Fly it or Watch SI, every view, back to pad, fold, max detail, twilight, sound and Exit VR. Ship view: A jumps to the nearest deck, right stick zooms, stick click range finder. Pool deck: A swaps ships. On the ship (Ship view or Pool deck) while SI flies, X starts the Falcon 9 T-minus countdown; it is also in the menu.</span></section>
+    </table><span class="rule" id="touchHelp" hidden>Touch: one stick, under your right thumb. Sideways banks (a hard push is a full-bank turn with the pushers backed off), forward accelerates, centred holds the speed, back brakes. Left thumb holds Boost. Take off, Land and Back to pad are on screen and in the menu.</span><span class="rule f9only">Falcon 9 &amp; Launching Pad model by Aashish_3D on Sketchfab, licensed CC BY 4.0 (reduced in detail for the sim).</span><span class="rule" id="vrHelp" hidden>Meta Quest: press VR. Left hand: stick yaw and climb, trigger boost, grip land, X altitude hold, <b>Y pause</b>, stick click fold. Right hand: stick bank, and forward and back for speed (centred holds it), trigger boost, grip hand over to SI, A take off (or Fly it when watching SI), B next view, stick click path. The menu is always up below the HUD and flying carries on: point at it with the right hand and pull the trigger for Fly it or Watch SI, every view, back to pad, fold, max detail, twilight, sound, Pause (lower left) and Exit VR. Ship view: A jumps to the nearest deck, right stick zooms, stick click range finder. Pool deck: A swaps ships. On the ship (Ship view or Pool deck) while SI flies, X starts the Falcon 9 T-minus countdown; it is also in the menu.</span></section>
     <section><h3>Read the course</h3><div class="key">
       <div><i style="background:var(--port)"></i><span>Red spire: turn left</span></div>
       <div><i style="background:var(--stbd)"></i><span>Green spire: turn right</span></div>
@@ -113,13 +113,14 @@
 </div></div>
 <div id="intro" hidden><div class="lbx t"></div><div class="lbx b"></div><div id="introFade"></div>
   <div id="introCap"><b></b><span></span></div>
-  <div id="introCard"><img id="introLogo" alt="X1 Racing"><div class="ttl">SkyRacer Flying Car Grand Prix</div><div id="introGo">Press any key to start</div></div></div>
-<div id="loading"><div id="ldBg"></div><div id="ldStage"><img id="ldLogo" alt="X1 Racing" src="data:image/png;base64,@@X1FLAG@@"><canvas id="ldGauge" width="560" height="330" aria-hidden="true"></canvas><div id="ldWord">BOOST</div><div id="ldMsg" hidden></div></div></div>
+  <div id="introCard"><img id="introLogo" alt="X1 Racing"><div class="ttl">X1 SkyRacer Flying Car Race Sim</div><div id="introGo">Press any key to start</div></div></div>
+<div id="loading"><div id="ldBg"></div><div id="ldStage"><img id="ldLogo" alt="X1 Racing" src="data:image/png;base64,@@X1FLAG@@"><canvas id="ldGauge" width="560" height="330" aria-hidden="true"></canvas><div id="ldWord">PROJECT</div><div id="ldMsg" hidden></div></div></div>
 <script>
 /* ---------- loading screen: the X1 logo and a boost gauge ----------
    The needle reads loading progress, but moves like a real boost needle: a spring with a little overshoot, a flutter
-   that grows with boost, and a ceiling that rises with time so it never reaches full boost before 2.5 s however fast the
-   load is. Progress comes from the page as it loads: X1L.p(fraction) at each milestone, the last when the first frame of
+   that grows with boost, and a ceiling that rises with time so it never reaches full boost before 3.5 s however fast the
+   load is. Under the gauge the word beats like a heart, PROJECT, MAXIMUM, BOOST, one word a beat, and BOOST keeps
+   beating until the reveal. Progress comes from the page as it loads: X1L.p(fraction) at each milestone, the last when the first frame of
    the sim has been drawn. Then the needle sweeps to full boost, holds there 0.5 s, and the logo and gauge fly out past
    the camera while an iris opens on the sim. X1L.onReveal is called as the iris starts to open. */
 (() => {
@@ -129,7 +130,22 @@
   const cv = document.getElementById('ldGauge'), g = cv.getContext('2d'), W = cv.width, H = cv.height,
     cx = W / 2, cy = 268, R = 222,
     A0 = Math.PI * 1.02, A1 = Math.PI * 1.98,  // from just below 9 o'clock to just below 3, across the top
-    MIN_T = 2.5, HOLD = 0.5;
+    MIN_T = 3.5, HOLD = 0.5;
+  // the heartbeat under the gauge: a lub-dub every BEAT seconds, the word changing on each lub
+  const WORDS = ['PROJECT', 'MAXIMUM', 'BOOST'], BEAT = 1.15,
+    wd = document.getElementById('ldWord'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let wi = -1;
+  function heart(t) {
+    if (L.failed) { wd.style.transform = ''; wd.style.opacity = '1'; return; }
+    const n = Math.floor(t / BEAT), p = t - n * BEAT, w = Math.min(n, WORDS.length - 1);
+    if (w !== wi) { wi = w; wd.textContent = WORDS[w]; }
+    if (calm) return;
+    const bump = (q, s) => Math.exp(-(q * q) / (s * s));
+    const th = bump(p, 0.055) + 0.55 * bump(p - 0.2, 0.05);   // lub, then a softer dub
+    wd.style.transform = `scale(${(1 + 0.18 * th).toFixed(3)})`;
+    wd.style.opacity = (0.5 + 0.5 * Math.max(th, Math.exp(-p / 0.45))).toFixed(3);
+    wd.style.textShadow = `0 0 ${(18 * th).toFixed(1)}px rgba(255,90,42,${(0.9 * th).toFixed(2)})`;
+  }
   const ang = (x) => A0 + (A1 - A0) * x;
   // green, lime, yellow, orange, red, as on the reference gauge
   const STOPS = [[0, [62, 220, 64]], [0.28, [196, 236, 34]], [0.45, [250, 214, 20]], [0.66, [250, 128, 22]], [0.82, [236, 34, 40]], [1, [236, 30, 42]]];
@@ -178,6 +194,7 @@
     v += (k * (tgt + (tgt < 1 ? fl : fl * 0.4) - x) - c * v) * dt; x += v * dt;
     if (x > 1.025) { x = 1.025; v = Math.min(0, v); }
     L.x = x; L.t = t;
+    heart(t);
     if (tgt === 1 && x > 0.97 && full < 0) full = now;
     g.clearRect(0, 0, W, H);
     dial(x);

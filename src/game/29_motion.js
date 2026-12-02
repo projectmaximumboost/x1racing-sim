@@ -1,19 +1,26 @@
-/* ---------- motion simulator output: 2-DOF (pitch + roll) UDP packet ----------
-   A web page cannot send UDP, so the sim streams a 64-byte packet over a WebSocket to the X1 Motion Link helper on the
+/* ---------- motion simulator output: 3-DOF (pitch, roll, yaw) UDP packet ----------
+   A web page cannot send UDP, so the sim streams a 72-byte packet over a WebSocket to the X1 Motion Link helper on the
    rig PC (tools/motion/x1_motion_link.py), which forwards it as UDP to the rig software (FlyPT Mover, SimTools, an
    Arduino bridge...). Off unless the page is opened with ?motion (port 4580) or ?motion=<port>.
-   The packet carries ready-to-use 2-DOF commands (-1..1) and the raw cues, so a rig can use either:
+   The packet carries ready-to-use commands and the raw cues, so a rig can use either:
      pitchCmd  + = seat nose up   (sustained forward acceleration leans you back, braking tips you forward, plus pitch attitude)
      rollCmd   + = right side down (bank angle, plus any sideways push from a skid)
+     yawCmd    + = nose right. The yaw axis turns all the way round (360 degrees), so the seat simply follows the
+               craft's heading, measured from the heading it had when the link came up (on the pad): -1..1 is -180..180
+               degrees and wraps there; yawDeg is the same angle in degrees, not wrapped (it counts the turns, +360 a
+               lap clockwise), for rigs that want a running angle. The seat turns at 120 deg/s at most and the short
+               way round, so a reset slews it to the new heading and never snaps it; paused, it stays where it is.
    Packets are built in the physics loop, one for every two 200 Hz steps, so they are 10 ms apart in sim time (100 Hz)
    whatever the display's frame rate; the browser hands them over in small bursts each frame and the helper spaces them
    back out to a steady 100 Hz. While the physics is stopped (paused), one parked packet goes out per frame instead.
    Safety: while parked (intro, paused, menus open) or after a crash or reset, the commands ease to
    neutral and hold there for a moment; crashes are capped at 3 g; if the tab stops drawing, the helper parks the rig.
    Layout (little endian), see tools/motion/README.md:
-     0 'X1M2'  4 u32 seq  8 f32 sim time s  12 u16 flags  14 u16 version(1)
+     0 'X1M3'  4 u32 seq  8 f32 sim time s  12 u16 flags  14 u16 version(2)
      16 pitchCmd  20 rollCmd  24 pitch deg  28 roll deg  32 heading deg  36 surge g  40 sway g  44 heave g
-     48 roll rate  52 pitch rate  56 yaw rate (deg/s)  60 speed m/s
+     48 roll rate  52 pitch rate  56 yaw rate (deg/s)  60 speed m/s  64 yawCmd  68 yawDeg
+   The first 64 bytes are the old 2-DOF packet (X1M2, version 1) with only the tag and version changed; the helper's
+   --v2 sends that for rigs set up for it.
    flags: 1 flying (commands live)  2 parked  4 paused  8 intro  16 crash this packet  32 reset/teleport  64 on ground  128 SI flying */
 const MOTION = {
   on: false,
@@ -26,12 +33,14 @@ const MOTION = {
   retry: 0,
   pc: 0,
   rc: 0,
+  yd: 0, // seat yaw, degrees from psi0, not wrapped
+  psi0: null,
   hold: 0,
   crash: false,
   lp: null,
   ls: null,
   chip: null,
-  buf: new ArrayBuffer(64),
+  buf: new ArrayBuffer(72),
   ok: false,
   sent: 0,
   fb: [0, 0, -9.80665],
@@ -133,6 +142,13 @@ function motionPacket(s, dt) {
   const rl = (parked ? 0.8 : 2.5) * dt;
   M.pc += clamp(pT - M.pc, -rl, rl);
   M.rc += clamp(rT - M.rc, -rl, rl);
+  // yaw: follow the heading, the short way round, 120 deg/s at most
+  if (M.psi0 == null) M.psi0 = s.psi;
+  let yd = ((s.psi - M.psi0) / D2R - M.yd) % 360;
+  if (yd > 180) yd -= 360;
+  if (yd < -180) yd += 360;
+  M.yd += clamp(yd, -120 * dt, 120 * dt);
+  const yw = ((((M.yd + 180) % 360) + 360) % 360) - 180;
   if (!M.ok || !M.ws || M.ws.readyState !== 1) return;
   const v = new DataView(M.buf);
   let o = 0;
@@ -143,7 +159,7 @@ function motionPacket(s, dt) {
   v.setUint8(0, 88);
   v.setUint8(1, 49);
   v.setUint8(2, 77);
-  v.setUint8(3, 50);
+  v.setUint8(3, 51);
   v.setUint32(4, M.seq++ >>> 0, true);
   o = 8;
   f32(s.t || 0);
@@ -156,7 +172,7 @@ function motionPacket(s, dt) {
     (s.onGround ? 64 : 0) |
     (G.mode === 'demo' ? 128 : 0);
   v.setUint16(12, flags, true);
-  v.setUint16(14, 1, true);
+  v.setUint16(14, 2, true);
   o = 16;
   f32(M.pc);
   f32(M.rc);
@@ -170,6 +186,8 @@ function motionPacket(s, dt) {
   f32(s.w[1] / D2R);
   f32(s.w[2] / D2R);
   f32(s.V || 0);
+  f32(yw / 180);
+  f32(M.yd);
   try {
     if (M.ws.bufferedAmount < 8192) M.ws.send(M.buf.slice(0));
   } catch (e) {}

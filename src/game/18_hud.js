@@ -200,6 +200,7 @@ function map() {
   const c = mg;
   c.clearRect(0, 0, 540, 356);
   c.lineJoin = 'round';
+  if (EPC_ON) epcMapWater(c, mx, my);
   c.strokeStyle = 'rgba(255,255,255,.2)';
   c.lineWidth = 11;
   c.beginPath();

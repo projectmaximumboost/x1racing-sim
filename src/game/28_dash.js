@@ -1,6 +1,6 @@
 /* ---------- cockpit: centre dash screen and side-stick ----------
    The airframe's one 15.4 in screen (Screen_Display, 0.332 x 0.207 m, UVs 0..1) is split in two.
-   Left half: a live camera under the nose, looking forward and 35 degrees down, so you see what you are about to fly over
+   Left half: a live camera under the nose, looking forward and 45 degrees down, so you see what you are about to fly over
    (water, the shoreline, a helipad as you come in to land). It is the full scene drawn into a 320 x 400 texture with the
    craft itself hidden, about 20 times a second.
    Right half: a north-up moving map of the course (land, shoreline, the path, the spires, the start gate, the X1 pad,
@@ -120,25 +120,28 @@ function dashMapBase() {
   const g = c.getContext('2d');
   g.fillStyle = '#0b2a3d';
   g.fillRect(0, 0, DASH_W, DASH_H);
-  // land: everything south of the shoreline
+  // land: everything south of the shoreline (the HAPPYPLACE page: land all round, the park's water drawn on it)
   const xa = F.cx - (DASH_W / 2 + 10) / F.k,
     xb = F.cx + (DASH_W / 2 + 10) / F.k;
-  g.beginPath();
-  g.moveTo(-10, DASH_H + 10);
-  for (let x = xa; x <= xb; x += 4) g.lineTo(F.X(x), F.Y(DEF.shoreY(x)));
-  g.lineTo(DASH_W + 10, DASH_H + 10);
-  g.closePath();
-  g.fillStyle = '#4a4a36';
-  g.fill();
-  g.strokeStyle = '#c9b98a';
-  g.lineWidth = 1.5;
-  g.beginPath();
-  for (let x = xa; x <= xb; x += 4) {
-    const X = F.X(x),
-      Y = F.Y(DEF.shoreY(x));
-    x === xa ? g.moveTo(X, Y) : g.lineTo(X, Y);
+  if (EPC_ON) epcDashWater(g, F);
+  else {
+    g.beginPath();
+    g.moveTo(-10, DASH_H + 10);
+    for (let x = xa; x <= xb; x += 4) g.lineTo(F.X(x), F.Y(DEF.shoreY(x)));
+    g.lineTo(DASH_W + 10, DASH_H + 10);
+    g.closePath();
+    g.fillStyle = '#4a4a36';
+    g.fill();
+    g.strokeStyle = '#c9b98a';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (let x = xa; x <= xb; x += 4) {
+      const X = F.X(x),
+        Y = F.Y(DEF.shoreY(x));
+      x === xa ? g.moveTo(X, Y) : g.lineTo(X, Y);
+    }
+    g.stroke();
   }
-  g.stroke();
   // grid every 200 m
   g.strokeStyle = 'rgba(160,200,230,.10)';
   g.lineWidth = 1;
@@ -397,11 +400,11 @@ function dashTick(dt, pos, hdg) {
     DASH.macc = 0;
     dashMap();
   }
-  // nose camera: under the nose (model +z forward, y up), looking forward and 35 deg down, rolling and pitching with the craft
+  // nose camera: under the nose (model +z forward, y up), looking forward and 45 deg down, rolling and pitching with the craft
   inner.updateMatrixWorld();
   DASH.cam.position.set(0, 0.3, 2.78).applyMatrix4(inner.matrixWorld);
   inner.getWorldQuaternion(DASH.q);
-  DASH.d.set(0, -Math.sin(35 * D2R), Math.cos(35 * D2R)).applyQuaternion(DASH.q);
+  DASH.d.set(0, -Math.sin(45 * D2R), Math.cos(45 * D2R)).applyQuaternion(DASH.q);
   DASH.cam.up.set(0, 1, 0).applyQuaternion(DASH.q);
   DASH.cam.lookAt(DASH.d.add(DASH.cam.position));
   DASH.cam.updateMatrixWorld();

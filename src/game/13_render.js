@@ -78,6 +78,7 @@ function render(dt, now) {
   }
   if (SHIP.radars) for (const r of SHIP.radars) r.rotation.y = r.userData.y0 - t * 2.0944;
   ribU.t.value = t;
+  if (EPC_ON) epcFrame(dt, t); // the HAPPYPLACE page: drones, fireworks, SPACEBALL, the monorail, the level chip
   ribU.craftS.value = G.idx * course.S;
   skyMat.uniforms.t.value = t;
   sky.position.copy(XR() ? rig.position : cam.position);
