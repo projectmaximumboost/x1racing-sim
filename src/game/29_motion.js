@@ -7,16 +7,15 @@
    The packet carries ready-to-use commands and the raw cues, so a rig can use either:
      pitchCmd  + = seat nose up   (sustained forward acceleration leans you back, braking tips you forward, plus pitch attitude)
      rollCmd   + = right side down (bank angle, plus any sideways push from a skid)
-     yawCmd    + = nose right. With the screen on the rig (or a headset) the yaw axis turns all the way round, so the
-               seat simply follows the
-               craft's heading, measured from the heading it had when the link came up (on the pad): -1..1 is -180..180
-               degrees and wraps there; yawDeg is the same angle in degrees, not wrapped (it counts the turns, +360 a
-               lap clockwise), for rigs that want a running angle. The seat turns at 120 deg/s at most and the short
-               way round, so a reset slews it to the new heading and never snaps it; paused, it stays where it is.
-               With the screen fixed in front of the rig the seat must keep facing it, so yaw is a washout instead:
-               it swings into a turn as the turn starts and drifts back to centre while the turn is held, never
-               past 20 degrees either way. Yaw can also be switched off (the seat turns back to centre and stays).
-   The panel's intensity settings scale pitchCmd and rollCmd (and the washout swing).
+     yawCmd    + = nose right, -1..1 for -180..180 degrees, the seat's whole travel: it never wraps and never goes
+               past either end. yawDeg is the same angle in degrees. The seat cannot follow the heading all the way
+               round, so it turns with the craft and leaks back to centre, slowly (8 s) and up to 170 degrees: it
+               goes through each turn with you and unwinds on the straights. It turns at 120 deg/s at most; paused,
+               it stays where it is; in the opening and after a crash or reset it comes back to centre. That is with
+               the screen on the rig (or a headset). With the screen fixed in front the seat is 2-axis: pitch and
+               roll only, yaw held at centre, and the cockpit view turns back by the seat's own lean (motionView).
+               Yaw can also be switched off.
+   The panel's intensity settings scale pitchCmd and rollCmd.
    Packets are built in the physics loop, one for every two 200 Hz steps, so they are 10 ms apart in sim time (100 Hz)
    whatever the display's frame rate; the browser hands them over in small bursts each frame and the helper spaces them
    back out to a steady 100 Hz. While the physics is stopped (paused), one parked packet goes out per frame instead.
@@ -40,10 +39,10 @@ const MOTION = {
   retry: 0,
   pc: 0,
   rc: 0,
-  yd: 0, // seat yaw, degrees from psi0, not wrapped
-  psi0: null,
+  yd: 0, // seat yaw, degrees from centre, -180..180
+  psiL: null,
   yw: 0, // the washout's state, degrees
-  cfg: { pitch: 1, roll: 1, yaw: true, screen: 'rig' }, // the panel's settings
+  cfg: { pitch: 1, roll: 1, yaw: true, screen: 'rig', tp: 15, tr: 15 }, // the panel's settings (tp, tr: the seat's travel, degrees)
   hold: 0,
   crash: false,
   lp: null,
@@ -65,6 +64,7 @@ const MOTION = {
       for (const k of ['pitch', 'roll']) if ([0.25, 0.5, 0.75, 1].includes(c[k])) MOTION.cfg[k] = c[k];
       if (typeof c.yaw === 'boolean') MOTION.cfg.yaw = c.yaw;
       if (c.screen === 'rig' || c.screen === 'fixed') MOTION.cfg.screen = c.screen;
+      for (const k of ['tp', 'tr']) if (c[k] >= 1 && c[k] <= 45) MOTION.cfg[k] = +c[k];
     }
   } catch (e) {}
   if (!q.has('motion')) return;
@@ -163,24 +163,23 @@ function motionPacket(s, dt) {
   const rl = (parked ? 0.8 : 2.5) * dt;
   M.pc += clamp(pT - M.pc, -rl, rl);
   M.rc += clamp(rT - M.rc, -rl, rl);
-  // yaw. Screen on the rig: follow the heading, the short way round. Screen fixed in front: a washout of the yaw
-  // rate (2 s), soft-limited to 20 degrees. Off: back to centre. Always 120 deg/s at most
-  if (M.psi0 == null) M.psi0 = s.psi;
+  // yaw: only with the screen on the rig (or a headset). The seat turns 180 degrees either way at most, so it never
+  // follows the heading all the way round: it turns with the craft and leaks back to centre (8 s), soft-limited to 170
+  // degrees, so it goes through a turn with you and unwinds on the straight. With the screen fixed in front the seat is
+  // 2-axis, pitch and roll only: yaw stays at centre. Always 120 deg/s at most.
+  let dpsi = M.psiL == null || tele ? 0 : (s.psi - M.psiL) / D2R; // the heading's change since the last packet
+  dpsi -= 360 * Math.round(dpsi / 360);
+  M.psiL = s.psi;
   let want = 0;
-  if (M.cfg.yaw && M.cfg.screen === 'fixed') {
-    if (parked || tele) M.yw -= (M.yw * dt) / 0.6;
-    else M.yw += ((0.9 * s.w[2]) / D2R - M.yw / 2) * dt;
-    want = 20 * Math.tanh(M.yw / 20);
-  } else {
-    M.yw = 0;
-    if (M.cfg.yaw) want = (s.psi - M.psi0) / D2R;
-  }
-  let yd = (want - M.yd) % 360;
-  if (yd > 180) yd -= 360;
-  if (yd < -180) yd += 360;
-  M.yd += clamp(yd, -120 * dt, 120 * dt);
-  if (!M.cfg.yaw || M.cfg.screen === 'fixed') M.yd = ((((M.yd + 180) % 360) + 360) % 360) - 180; // no turns to count
-  const yw = ((((M.yd + 180) % 360) + 360) % 360) - 180;
+  if (M.cfg.yaw && M.cfg.screen !== 'fixed') {
+    if (paused) dpsi = 0; // stays where it is
+    else if (parked || tele) M.yw -= (M.yw * dt) / 1.5; // the opening, a crash, a reset: back to centre
+    else M.yw += dpsi - (M.yw * dt) / 8;
+    want = 170 * Math.tanh(M.yw / 170);
+  } else M.yw = 0;
+  M.yd += clamp(want - M.yd, -120 * dt, 120 * dt);
+  M.yd = clamp(M.yd, -180, 180);
+  const yw = M.yd;
   if (!M.ok || !M.ws || M.ws.readyState !== 1) return;
   const v = new DataView(M.buf);
   let o = 0;
@@ -225,10 +224,21 @@ function motionPacket(s, dt) {
   } catch (e) {}
 }
 
+/* The cockpit view with the screen fixed in front of the seat. The seat leans and the screen does not, so to the rider
+   the picture seems to lean the other way by the seat's own angle, on top of what it already shows. The view is turned
+   back by that angle (roll about the line of sight, then pitch), so the horizon sits where the rider expects it. The
+   angle is the command times the seat's travel: how far the seat leans at full command, set on the panel (15 degrees of
+   pitch and of roll unless changed). With the screen on the rig the picture
+   moves with the rider and nothing is needed. Returns [roll, pitch] in radians for the camera, or null. */
+function motionView() {
+  const M = MOTION;
+  if (!M.on || M.cfg.screen !== 'fixed' || XR()) return null;
+  return [M.rc * M.cfg.tr * D2R, -M.pc * M.cfg.tp * D2R];
+}
 /* ---------- the Motion seat panel ----------
    The menu's Motion seat button opens it (the sim carries on behind): the seat on or off, how strongly it pitches and
-   rolls, yaw on or off, where the screen is (on the rig or a headset, so the seat can turn all the way round; or fixed
-   in front, so yaw only swings and washes out), the helper's port, and a live picture of what the seat is being told:
+   rolls, yaw on or off, where the screen is (on the rig or a headset, so the seat can turn a long way; or fixed
+   in front, where the seat is 2-axis and the cockpit view allows for its lean), the helper's port, and a live picture of what the seat is being told:
    a horizon that tilts with pitch and roll, a compass needle for yaw, and the three commands as bars. The settings
    are remembered in this browser. Level seat parks pitch and roll for a moment, as a reset does. */
 const MP = { el: null, cv: null, t: 0 };
@@ -266,12 +276,17 @@ function motionPanelSync() {
       cur = k === 'on' ? String(M.on) : String(c[k]);
     b.classList.toggle('on', v === cur);
   }
+  for (const b of MP.el.querySelectorAll('button[data-k="yaw"]')) b.disabled = c.screen === 'fixed'; // 2-axis there
   MP.el.querySelector('#mpPort').value = M.port;
-  MP.el.querySelector('#mpYawNote').textContent = !c.yaw
-    ? 'Yaw is off: the seat stays facing forward.'
-    : c.screen === 'fixed'
-      ? 'The seat swings up to 20° into each turn, then drifts back to face the screen.'
-      : 'The seat follows the heading all the way round (360°), 120° a second at most.';
+  MP.el.querySelector('#mpTravel').hidden = c.screen !== 'fixed'; // the view only needs the travel there
+  MP.el.querySelector('#mpTp').value = c.tp;
+  MP.el.querySelector('#mpTr').value = c.tr;
+  MP.el.querySelector('#mpYawNote').textContent =
+    c.screen === 'fixed'
+      ? '2-axis: pitch and roll only, so the seat keeps facing the screen. The cockpit view allows for the seat’s lean: set Seat travel to how far yours leans at full command.'
+      : !c.yaw
+        ? 'Yaw is off: the seat stays facing forward.'
+        : 'The seat turns with you, up to 170° either way, and unwinds on the straights. It never goes past ±180°.';
 }
 function motionPanel(on) {
   if (!MP.el) {
@@ -291,11 +306,14 @@ function motionPanel(on) {
       row('Roll intensity', 'roll', pct) +
       row('Yaw', 'yaw', [['false', 'Off'], ['true', 'On']]) +
       row('Your screen is', 'screen', [['rig', 'On the rig'], ['fixed', 'Fixed in front']]) +
+      '<div class="mpRow" id="mpTravel"><span class="lab">Seat travel</span><div class="mpOpt mpTv">' +
+      '<label>Pitch \u00b1<input id="mpTp" inputmode="decimal" maxlength="4" autocomplete="off">\u00b0</label>' +
+      '<label>Roll \u00b1<input id="mpTr" inputmode="decimal" maxlength="4" autocomplete="off">\u00b0</label></div></div>' +
       '<div id="mpYawNote" class="mpNote"></div>' +
       '<div class="mpRow"><span class="lab">Helper port</span><div class="mpOpt"><input id="mpPort" inputmode="numeric" maxlength="5" autocomplete="off"></div></div>' +
       '</div><div id="mpLive"><canvas id="mpCv" width="520" height="300"></canvas><div id="mpStat"></div><button id="mpLevel">Level seat</button></div></div>' +
-      '<div class="mpNote">Run the helper on the rig PC first: <b>python3 x1_motion_link.py --udp &lt;rig address&gt;:4123</b> (tools/motion). A headset counts as a screen on the rig. ' +
-      'The seat is level in the opening, when paused and after a crash or reset, and the helper levels it if this page stops. Keep the rig’s hardware e-stop within reach.</div></div>';
+      '<div class="mpNote">Run the helper first: <b>python3 x1_motion_link.py --udp &lt;rig address&gt;:4123</b>. A headset counts as a screen on the rig. ' +
+      'The seat levels when paused, after a crash or reset, and if this page stops. Keep the rig’s e-stop within reach.</div></div>';
     document.body.appendChild(el);
     MP.el = el;
     MP.cv = el.querySelector('#mpCv');
@@ -317,6 +335,14 @@ function motionPanel(on) {
       motionPanelSync();
       b.blur();
     });
+    // the seat's travel: how far it leans at full command, 1 to 45 degrees
+    for (const [id, k] of [['#mpTp', 'tp'], ['#mpTr', 'tr']])
+      el.querySelector(id).addEventListener('change', (e) => {
+        const v = parseFloat(e.target.value);
+        if (v >= 1 && v <= 45) MOTION.cfg[k] = Math.round(v * 10) / 10;
+        motionSave();
+        motionPanelSync();
+      });
     el.querySelector('#mpPort').addEventListener('change', (e) => {
       const p = parseInt(e.target.value, 10),
         M = MOTION;
@@ -422,7 +448,7 @@ function motionPanelDraw(now) {
   const bars = [
     ['PITCH', pc, (pc >= 0 ? '+' : '') + pc.toFixed(2)],
     ['ROLL', rc, (rc >= 0 ? '+' : '') + rc.toFixed(2)],
-    ['YAW', (((((yd + 180) % 360) + 360) % 360) - 180) / 180, (yd >= 0 ? '+' : '') + yd.toFixed(0) + '°'],
+    ['YAW', yd / 180, (yd >= 0 ? '+' : '') + yd.toFixed(0) + '°'],
   ];
   bars.forEach(([lab, v, txt], i) => {
     const x = 412,

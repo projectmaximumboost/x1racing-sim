@@ -460,6 +460,7 @@ function introGo() {
 }
 // a controller starts it on release, so the same press is not also read as A (fly) or B (reset)
 function introPad() {
+  if (!$('loading').hidden) return; // the loading screen is still up: the buttons are its own (CLICK TO ENTER)
   let any = false;
   try {
     for (const p of navigator.getGamepads ? navigator.getGamepads() : [])

@@ -28,6 +28,8 @@ async function open(browser, file, opts = {}) {
     hasTouch: !!opts.mobile,
   });
   const page = await ctx.newPage();
+  // the loading screen waits for CLICK TO ENTER; the checks go straight in (the 'enter' check clicks for itself)
+  if (!opts.noAutoEnter) await page.addInitScript(() => (window.X1_AUTOENTER = true));
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/*', (route) => {
@@ -56,6 +58,8 @@ async function open(browser, file, opts = {}) {
 
 // Leave the opening sequence and let the sim settle with the SI flying
 async function startSI(page) {
+  // (the loading screen keeps the keys until it has gone)
+  await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 120000 });
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
   // a world's page opens CHOOSE YOUR WORLD on that key, on this page's world: Enter again races here
