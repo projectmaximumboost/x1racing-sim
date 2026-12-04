@@ -168,7 +168,7 @@ boot = """<script>
 """
 # three.js loads with CORS, so an error inside it is reported in full, not as "Script error."
 sh = shell.replace('<script src="https://cdn.jsdelivr.net/', '<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/')
-out = (sh.replace("@@TITLE@@", "X1 SkyRacer Flying Car Race Sim").replace("@@X1FLAG@@", flag)
+out = (sh.replace("@@TITLE@@", "X1 SkyRacer Flying Car Race Sim").replace("@@X1FLAG@@", flag).replace("@@LDBOOST@@", rd("src/ldboost.b64").strip())
        + '<script id="glb" type="text/plain">' + glb + "</script>\n"
        + '<script id="liveries" type="application/json">' + liveries + "</script>\n"
        + '<script id="worldsData" type="application/json">' + worlds_data + "</script>\n"

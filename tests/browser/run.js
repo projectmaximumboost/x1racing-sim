@@ -267,12 +267,12 @@ const checks = {
     await page.waitForTimeout(300);
     r = await page.evaluate(() => ({ worlds: !document.getElementById('worlds').hidden }));
     ok(r.worlds, 'then a key opens CHOOSE YOUR WORLD as before');
-    // only the first load in a tab asks for the click: a reload plays the gauge and goes in after the hold
+    // every load of the game waits for the click, a reload too
     await page.reload();
     await page.waitForFunction(() => window.X1L && X1L.ready, null, { timeout: 120000 });
-    await page.waitForTimeout(300);
-    r = await page.evaluate(() => ({ cls: document.getElementById('loading').className, quick: X1L.quick, gauge: !document.getElementById('ldStage').hidden }));
-    ok(/\bout\b/.test(r.cls) && !r.quick && r.gauge, 'a reload shows the gauge and goes in without a click', r.cls);
+    await page.waitForTimeout(1500);
+    r = await page.evaluate(() => ({ cls: document.getElementById('loading').className, up: !document.getElementById('loading').hidden, txt: document.getElementById('ldEnter').textContent }));
+    ok(r.cls === 'ready' && r.up && r.txt === 'CLICK TO ENTER', 'a reload waits for the click again', r.cls);
     ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
     await ctx.close();
     // a key enters too, and does not reach the opening behind

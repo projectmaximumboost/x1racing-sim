@@ -22,6 +22,7 @@ function run(progressAt, clickAfter = 0.3) {
     ldMsg: el(),
     ldWord: el(),
     ldEnter: el(),
+    ldBoost: Object.assign(el(), { hidden: true }),
   };
   const win = {};
   const sandbox = {
@@ -51,7 +52,7 @@ function run(progressAt, clickAfter = 0.3) {
     out.push([now / 1000, L.x, L.nx - L.x]);
     if (words[words.length - 1] !== els.ldWord.textContent) words.push(els.ldWord.textContent);
   }
-  return { L, out, words, cls, readyAt, enter: els.ldEnter.textContent, revealed, hidden: els.loading.hidden ? now / 1000 : null };
+  return { L, out, words, cls, boostImg: !els.ldBoost.hidden && els.ldWord.hidden, readyAt, enter: els.ldEnter.textContent, revealed, hidden: els.loading.hidden ? now / 1000 : null };
 }
 let bad = 0;
 const ok = (c, m, d) => {
@@ -104,6 +105,7 @@ ok(
   'the word beats PROJECT, MAXIMUM, BOOST',
   fast.words.join(' '),
 );
+ok(fast.boostImg, 'BOOST is the wordmark image, not type');
 ok(at(fast, 0.15) > 0.05 && at(fast, 0.15) < 0.25, 'it springs up to idle at once', 'at 0.15 s ' + at(fast, 0.15).toFixed(2));
 {
   // at full boost the drawn needle buzzes against the stop; before that it does not

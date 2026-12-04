@@ -171,16 +171,18 @@ td:nth-child(2),td:nth-child(3){font-weight:600}
 @keyframes ldDoor{0%{transform:rotateY(0);opacity:1;background-color:#000}50%{background-color:rgba(0,0,0,0)}85%{opacity:1}100%{transform:rotateY(-104deg);opacity:0;background-color:rgba(0,0,0,0)}}
 @keyframes ldSpin{0%{transform:translateZ(0) rotateX(0) rotateZ(0) scale(1);opacity:1;background-color:#000}40%{background-color:rgba(0,0,0,0)}75%{opacity:1}100%{transform:translateZ(-2600px) rotateX(62deg) rotateZ(560deg) scale(.08);opacity:0;background-color:rgba(0,0,0,0)}}
 /* waiting for the click, BOOST beats like a heart, lub-dub, coming out of the screen */
-#loading.ready #ldWord{animation:ldBeat 1.15s ease-in-out infinite}
-@keyframes ldBeat{0%,100%{transform:perspective(620px) translateZ(0) rotateX(0);filter:drop-shadow(0 0 0 rgba(255,90,42,0))}9%{transform:perspective(620px) translateZ(262px) rotateX(-14deg);filter:drop-shadow(0 6px 14px rgba(255,90,42,.85))}19%{transform:perspective(620px) translateZ(30px) rotateX(0);filter:drop-shadow(0 2px 6px rgba(255,90,42,.3))}30%{transform:perspective(620px) translateZ(212px) rotateX(-10deg);filter:drop-shadow(0 5px 11px rgba(255,90,42,.65))}46%{transform:perspective(620px) translateZ(0) rotateX(0);filter:drop-shadow(0 0 0 rgba(255,90,42,0))}}
+#loading.ready #ldWord,#loading.ready #ldBoost{animation:ldBeat 1.15s ease-in-out infinite}
+@keyframes ldBeat{0%,100%{transform:perspective(620px) translateZ(0) rotateX(0);filter:drop-shadow(0 0 0 rgba(255,90,42,0))}9%{transform:perspective(620px) translateZ(190px) rotateX(-14deg);filter:drop-shadow(0 6px 14px rgba(255,90,42,.85))}19%{transform:perspective(620px) translateZ(30px) rotateX(0);filter:drop-shadow(0 2px 6px rgba(255,90,42,.3))}30%{transform:perspective(620px) translateZ(130px) rotateX(-10deg);filter:drop-shadow(0 5px 11px rgba(255,90,42,.65))}46%{transform:perspective(620px) translateZ(0) rotateX(0);filter:drop-shadow(0 0 0 rgba(255,90,42,0))}}
 #ldEnter{margin-top:2px;font:800 italic min(20px,4.6vmin)/1 var(--disp);letter-spacing:.3em;padding-left:.3em;color:#fff}
 #loading.ready #ldEnter{color:#ff7a1a}
 #loading.ready #ldEnter{animation:ldPulse 1.5s ease-in-out infinite}
 @keyframes ldPulse{50%{opacity:.4}}
-@media (prefers-reduced-motion:reduce){#loading.ready #ldWord,#loading.ready #ldEnter{animation:none}}
+@media (prefers-reduced-motion:reduce){#loading.ready #ldBoost,#loading.ready #ldWord,#loading.ready #ldEnter{animation:none}}
 #ldLogo{width:min(260px,38vmin);height:auto;display:block}
 #ldGW{position:relative;width:min(400px,80vw,64vh);margin-top:min(26px,4vmin);container-type:inline-size}
 #ldGauge{width:100%;height:auto;display:block}
+/* BOOST as the jet racer game has it: the image cut from the MACSBOOST wordmark, laid over the gauge */
+#ldBoost{position:absolute;left:30.3%;top:45.5%;width:39.4%;height:auto;opacity:.9;pointer-events:none;will-change:transform,filter,opacity}
 /* the word sits in the middle of the gauge, over it, as BOOST does on the jet racer game's */
 #ldWord{position:absolute;left:0;right:0;top:47%;text-align:center;pointer-events:none;font:700 italic min(30px,6vw,4.8vh)/1 var(--disp);font-size:7.6cqw;letter-spacing:.3em;padding-left:.3em;color:#fff;will-change:transform,opacity;text-shadow:0 2px 10px rgba(0,0,0,.9)}
 #ldMsg{margin-top:14px;max-width:34em;font:500 15px/1.4 var(--disp);color:#ffb08a}
