@@ -1,6 +1,6 @@
 # Motion simulator output
 
-The X1 SkyRacer sim can drive a **3-DOF motion seat**: pitch, roll and a yaw axis that turns all the way round (360°). It streams the craft's motion cues, plus three ready-to-use commands, as a 72-byte UDP packet. A 2-DOF seat uses the same packet and ignores yaw. Rig software such as FlyPT Mover or SimTools can read it, and so can an Arduino or ESP32 controller you write yourself.
+The X1 SkyRacer sim can drive a **3-DOF motion seat**: pitch, roll and yaw (up to 180° either way). It streams the craft's motion cues, plus three ready-to-use commands, as a 72-byte UDP packet. A 2-DOF seat uses the same packet and ignores yaw. Rig software such as FlyPT Mover or SimTools can read it, and so can an Arduino or ESP32 controller you write yourself.
 
 ```
  sim in Chrome / Edge           X1 Motion Link                 rig
@@ -75,8 +75,9 @@ The sim's menu has a **Motion seat** button. Its panel does what `?motion` does,
 |---|---|---|
 | Motion seat | Off / On | Links to the helper and starts sending. `?motion` on the address still switches it on too. |
 | Pitch intensity, Roll intensity | 25 / 50 / 75 / 100% | Scales `pitchCmd` and `rollCmd`. |
-| Yaw | Off / On | Off: the seat turns back to face forward and stays there. |
-| Your screen is | On the rig / Fixed in front | On the rig (or a headset): the seat follows the heading all the way round. Fixed in front: the seat must keep facing the screen, so yaw swings into each turn and washes out (see [Yaw](#yaw)). |
+| Yaw | Off / On | Off: the seat turns back to face forward and stays there. Not available with the screen fixed in front. |
+| Your screen is | On the rig / Fixed in front | On the rig (or a headset): 3-axis; the seat turns up to 170° with the craft and unwinds on the straights (see [Yaw](#yaw)). Fixed in front: 2-axis, pitch and roll only, so the seat keeps facing the screen; and the cockpit view turns back by the seat's own lean, so the horizon sits where you expect it. |
+| Seat travel (screen fixed in front only) | Pitch ±°, Roll ±° | How far your seat leans at full command, 1° to 45°, 15° unless changed. The cockpit view uses it to allow for the lean. |
 | Helper port | 4580 | The helper's `--port`. |
 
 The panel also shows what the seat is being told, live: a horizon for pitch and roll, a compass needle for yaw, the three commands as bars, and whether the helper is linked. **Level seat** parks pitch and roll for a moment. The sim carries on behind the panel, so you can watch the SI fly a lap and check the rig. In a headset, the VR menu has a Motion seat on/off button.
@@ -108,8 +109,8 @@ The sim builds a packet every 10 ms of flight, inside its physics loop. The brow
 | 52 | `float32` | pitch rate | Degrees per second, + nose rising |
 | 56 | `float32` | yaw rate | Degrees per second, + nose right |
 | 60 | `float32` | speed | Airspeed, m/s |
-| 64 | `float32` | **yawCmd** | −1 … 1 = −180° … 180°, **+ = nose right**, wraps at ±1 |
-| 68 | `float32` | **yawDeg** | The same angle in degrees, not wrapped: it counts the turns |
+| 64 | `float32` | **yawCmd** | −1 … 1 = −180° … 180°, **+ = nose right**. Never wraps, never past ±1 |
+| 68 | `float32` | **yawDeg** | The same angle in degrees, −180 … 180 |
 
 The first 64 bytes are the old 2-DOF packet (`X1M2`, version 1) with only the magic and version changed.
 
@@ -175,24 +176,15 @@ rollCmd  = tanh( 0.90 · roll  / 40°     −  0.60 · sway  / 0.35 g )
 
 ### Yaw
 
-There are two yaw modes, chosen by where the screen is (the Motion seat panel). **Screen on the rig**, or a headset (the default): the yaw axis is assumed to turn without limit, so the seat follows the craft's heading directly, with no washout:
+The seat's yaw travel is taken to be **180° either way**. `yawCmd` is −1 … 1 for that whole travel and `yawDeg` is the same angle in degrees. Neither ever wraps or goes past the ends, so the seat is never asked to spin round the long way.
 
-- **Zero** is the heading the craft had when the link came up, sitting on the pad.
-- **`yawCmd`** is that angle as −1 … 1 for −180° … 180°. It wraps: flying through 180° it steps from +1 to −1, which is the same seat position. Use it with rig software that has a 360° or wrap setting.
-- **`yawDeg`** is the same angle in degrees and never wraps. A clockwise lap adds 360. Use it for a controller that wants a running angle (a slip-ring platform driven by a stepper or servo).
-- The seat turns at **120° per second at most**, and always the short way round. A reset slews it to the new heading and never snaps it.
+A lap turns the craft through 360°, so the seat cannot simply follow the heading. With the **screen on the rig** (or a headset) it turns with the craft, up to 170°, and leaks back to centre over about 8 s: it goes through each turn with you and unwinds on the straights.
 
-**Screen fixed in front:** the seat has to keep facing the screen, so yaw is a washout instead. The seat swings in the direction of a turn as the turn starts, then drifts back to centre while the turn is held (a 2 s washout of the yaw rate), and never goes past 20° either way. `yawCmd` and `yawDeg` keep their scales, so 20° is `yawCmd` 0.11. Use this mode for any rig with limited yaw travel.
+With the **screen fixed in front** there is no yaw: the seat is 2-axis, and `yawCmd` and `yawDeg` stay at 0.
 
-On a simulated SI lap:
-
-| | Range |
-|---|---|
-| Bank angle | Up to ±68° |
-| rollCmd in turns | About ±0.9 |
-| Forward acceleration | Peaks around 0.4 g |
-| pitchCmd | Peaks around 0.8 |
-| Largest change per packet | 0.025 |
+- The seat turns at **120° per second at most**.
+- Paused, it stays where it is. In the opening and after a crash or reset it comes back to centre.
+- If your rig has less yaw travel than 180°, scale `yawCmd` to it.
 
 ### Doing your own cueing
 
@@ -206,8 +198,8 @@ The sim and the helper both bring the seat back to level by themselves:
 
 | Situation | What happens |
 |---|---|
-| Paused or in the intro | Pitch and roll ease to 0 at 0.8 full-scale per second and hold. Yaw stays where it is. Flag 2 is set. |
-| Crash, reset, or any jump of more than 15 m between packets | Pitch and roll ease to 0 and hold for 1.2 s, then resume gently. Yaw turns to the new heading at no more than 120°/s. |
+| Paused or in the intro | Pitch and roll ease to 0 at 0.8 full-scale per second and hold. Paused, yaw stays where it is; in the intro it centres. Flag 2 is set. |
+| Crash, reset, or any jump of more than 15 m between packets | Pitch and roll ease to 0 and hold for 1.2 s, then resume gently. Yaw comes back to centre. |
 | The sim stops sending for 0.25 s (tab closed, hidden or frozen) | The helper sends parked packets itself, easing pitch and roll to 0 at 1.0 full-scale per second, with yaw held where it was. It then keeps sending neutral packets at 10 Hz. |
 | Crash forces | Capped at 3 g before they reach the commands. |
 

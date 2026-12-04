@@ -140,6 +140,12 @@ function render(dt, now) {
         .addScaledVector(U, Math.sin(C.hp));
       cam.lookAt(cam.position.clone().add(dir));
     } else cam.lookAt(cam.position.clone().add(F).sub(Dn.clone().multiplyScalar(-0.02)));
+    // a motion seat with the screen fixed in front of it: the view turns back by the seat's own lean (29_motion.js)
+    const mv = motionView();
+    if (mv) {
+      cam.rotateZ(mv[0]);
+      cam.rotateX(mv[1]);
+    }
     cam.fov = lerp(cam.fov, 74, 0.1);
   } else {
     rig.position.set(0, 0, 0);

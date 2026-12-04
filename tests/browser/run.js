@@ -242,6 +242,49 @@ const checks = {
     ok(views.length === 3, 'no page errors', views.slice(3).join(' ') || undefined);
   },
 
+  // The loading screen waits at full boost for CLICK TO ENTER; keys go to it and not to the opening behind; a click
+  // sends it out and the opening then takes the next key
+  async enter(b) {
+    const { page, errors, ctx } = await H.open(b, SSP, { noAutoEnter: true });
+    await page.waitForFunction(() => window.X1L && X1L.ready, null, { timeout: 120000 });
+    await page.waitForTimeout(2500);
+    let r = await page.evaluate(() => ({
+      up: !document.getElementById('loading').hidden,
+      cls: document.getElementById('loading').className,
+      txt: document.getElementById('ldEnter').textContent,
+      word: document.getElementById('ldWord').textContent,
+      beat: getComputedStyle(document.getElementById('ldWord')).animationName,
+    }));
+    ok(r.up && r.cls === 'ready', 'it waits at full boost, no auto entry', r.cls);
+    ok(r.txt === 'CLICK TO ENTER' && r.word === 'BOOST' && r.beat === 'ldBeat', 'CLICK TO ENTER, BOOST beating', r.txt + ', ' + r.word + ', ' + r.beat);
+    await page.screenshot({ path: '/tmp/cap/enter.png' }).catch(() => {});
+    await page.mouse.click(480, 270);
+    await page.waitForTimeout(200);
+    r = await page.evaluate(() => ({ cls: document.getElementById('loading').className, move: X1L.move, worlds: !document.getElementById('worlds').hidden }));
+    ok(/\bout\b/.test(r.cls) && [1, 2, 3].includes(r.move) && !r.worlds, 'a click sends it out by one of the three moves', r.cls);
+    await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 5000 });
+    await page.keyboard.press('KeyX');
+    await page.waitForTimeout(300);
+    r = await page.evaluate(() => ({ worlds: !document.getElementById('worlds').hidden }));
+    ok(r.worlds, 'then a key opens CHOOSE YOUR WORLD as before');
+    // every load of the game waits for the click, a reload too
+    await page.reload();
+    await page.waitForFunction(() => window.X1L && X1L.ready, null, { timeout: 120000 });
+    await page.waitForTimeout(1500);
+    r = await page.evaluate(() => ({ cls: document.getElementById('loading').className, up: !document.getElementById('loading').hidden, txt: document.getElementById('ldEnter').textContent }));
+    ok(r.cls === 'ready' && r.up && r.txt === 'CLICK TO ENTER', 'a reload waits for the click again', r.cls);
+    ok(errors.length === 0, 'no page errors', errors.join(' | ') || undefined);
+    await ctx.close();
+    // a key enters too, and does not reach the opening behind
+    const k = await H.open(b, SSP, { noAutoEnter: true });
+    await k.page.waitForFunction(() => window.X1L && X1L.ready, null, { timeout: 120000 });
+    await k.page.keyboard.press('Enter');
+    await k.page.waitForTimeout(200);
+    r = await k.page.evaluate(() => ({ cls: document.getElementById('loading').className, worlds: !document.getElementById('worlds').hidden, intro: __x1.G.intro }));
+    ok(/\bout\b/.test(r.cls) && !r.worlds && r.intro, 'a key enters too, and the opening behind does not see it', r.cls);
+    await k.ctx.close();
+  },
+
   // CHOOSE YOUR WORLD: the first key opens the reel on this world; it turns, goes back on Escape, and Enter on this world
   // starts the sim. Picking another reloads the page into it. A tap opens it on a phone.
   async worlds(b) {
@@ -293,6 +336,8 @@ const checks = {
     await page.waitForFunction(() => window.__x1 && document.getElementById('loading').hidden, null, { timeout: 120000 });
     r = await st(page);
     ok(r.world === 'kennedy' && (await page.evaluate(() => location.hash)) === '#kennedy', 'picking Kennedy reloads into Kennedy', r.world);
+    const q = await page.evaluate(() => ({ quick: X1L.quick, gauge: !document.getElementById('ldStage').hidden, txt: document.getElementById('ldQuick').textContent }));
+    ok(q.quick && !q.gauge && q.txt === 'LOADING KENNEDY', 'with no logo and gauge on the way: just the world\u2019s name', q.txt);
     await page.keyboard.press('KeyX');
     await page.waitForTimeout(400);
     r = await st(page);
@@ -659,20 +704,16 @@ const checks = {
       let maxStep = 0;
       for (let i = 1; i < fly.length; i++)
         maxStep = Math.max(maxStep, Math.abs(fly[i].pc - fly[i - 1].pc), Math.abs(fly[i].rc - fly[i - 1].rc));
-      // yaw: once the craft is flying the seat is on the heading (from the pad's); it never moves faster than 120 deg/s
-      const wrap = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
-      let yawErr = 0,
-        yawStep = 0,
+      // yaw: the seat turns with the craft, never past 180 degrees either way and never faster than 120 deg/s
+      let yawStep = 0,
         ycBad = 0;
       for (let i = 1; i < fly.length; i++) {
         yawStep = Math.max(yawStep, Math.abs(fly[i].yd - fly[i - 1].yd));
-        if (i > 1500) yawErr = Math.max(yawErr, Math.abs(wrap(fly[i].hdg - fly[0].hdg - fly[i].yd)));
-        if (Math.abs(fly[i].yc) > 1 || Math.abs(wrap(fly[i].yc * 180 - fly[i].yd)) > 0.01) ycBad++;
+        if (Math.abs(fly[i].yc) > 1 || Math.abs(fly[i].yc * 180 - fly[i].yd) > 0.01) ycBad++;
       }
       let parkYawStep = 0;
       for (let i = 1; i < park.length; i++) parkYawStep = Math.max(parkYawStep, Math.abs(park[i].yd - park[i - 1].yd));
       return {
-        yawErr,
         yawStep,
         ycBad,
         parkYawStep,
@@ -708,8 +749,8 @@ const checks = {
     ok(r.maxStep <= 0.0251, 'rate limit holds: 2.5 full-scale per second', r.maxStep.toFixed(4) + ' per packet');
     ok(r.parkFlag & 2 && r.parkFlag & 32, 'a reset is flagged and parks the seat', 'flags ' + r.parkFlag);
     ok(Math.abs(r.parkEnd.pc) < 0.05 && Math.abs(r.parkEnd.rc) < 0.05, 'seat is level 1.5 s after a reset');
-    ok(r.yawErr < 3 && r.yawTurn > 30, 'yaw follows the heading round the course', 'within ' + r.yawErr.toFixed(2) + ' deg, ' + r.yawTurn.toFixed(0) + ' deg of turn');
-    ok(r.ycBad === 0, 'yawCmd is yawDeg wrapped to -1..1');
+    ok(r.yawTurn > 15 && r.yawTurn <= 180, 'yaw turns with the craft', r.yawTurn.toFixed(0) + ' deg');
+    ok(r.ycBad === 0, 'yawCmd is yawDeg over 180, inside -1..1');
     ok(r.yawStep <= 1.2001 && r.parkYawStep <= 1.2001, 'yaw never faster than 120 deg/s, a reset included', r.yawStep.toFixed(3) + ', ' + r.parkYawStep.toFixed(3) + ' deg a packet');
     ok(r.pausedN === 5 && r.pausedFlags & 4, 'paused: one parked packet per frame');
     ok(r.yawHeld, 'paused: yaw stays where it is');
@@ -733,7 +774,7 @@ const checks = {
           M.ws = { readyState: 1, bufferedAmount: 0, send() {}, close() {} };
           M.ok = true;
           M.retry = 1e15;
-          M.psi0 = null;
+          M.psiL = null;
           M.yd = M.yw = M.pc = M.rc = 0;
           x.G.paused = true;
           x.reset('demo');
@@ -782,13 +823,61 @@ const checks = {
     const full = await fly({ pitch: 1, roll: 1, yaw: true, screen: 'rig' }, 75);
     const half = await fly({ pitch: 0.5, roll: 0.5, yaw: true, screen: 'fixed' }, 75);
     const off = await fly({ pitch: 1, roll: 1, yaw: false, screen: 'rig' }, 20);
-    ok(full.my > 150, 'screen on the rig: yaw follows the heading round', full.my.toFixed(0) + ' deg');
+    ok(full.my > 60 && full.my <= 170, 'screen on the rig: yaw turns a long way with the craft, never past 170 deg in a lap', full.my.toFixed(0) + ' deg');
+    ok(full.ys < 1.81 && Math.abs(full.end) <= 170, 'and never wraps round', 'ends at ' + full.end.toFixed(0) + ' deg');
     ok(
       near(half.mr, full.mr / 2, 0.03) && near(half.mp, full.mp / 2, 0.03),
       '50% halves pitch and roll',
       [full.mp, half.mp, full.mr, half.mr].map((v) => v.toFixed(2)).join(' '),
     );
-    ok(half.my > 4 && half.my <= 20, 'screen fixed in front: yaw swings into turns, never past 20 deg', half.my.toFixed(1) + ' deg');
+    ok(half.my < 0.01, 'screen fixed in front: 2-axis, yaw stays at centre', half.my.toFixed(3) + ' deg');
+    {
+      // the cockpit view turns back by the seat's lean with the screen fixed in front, and not with it on the rig
+      const v = await page.evaluate(() => {
+        const x = __x1,
+          M = x.MOTION,
+          roll = () => {
+            x.setView(1, true);
+            x.render(0, performance.now());
+            x.cam.updateMatrixWorld();
+            const e = x.cam.matrixWorld.elements; // the camera's right vector: how far it dips is the view's roll
+            return Math.asin(Math.max(-1, Math.min(1, -e[1]))) * 57.2958;
+          };
+        M.pc = 0;
+        M.cfg.screen = 'rig';
+        M.rc = 0.8;
+        const rig = [x.motionView(), roll()];
+        M.cfg.screen = 'fixed';
+        M.rc = 0.8; // (drawing a frame lets the command move on)
+        const fx = [x.motionView(), roll()];
+        // Seat travel: shown only with the screen fixed, and it sets how far the view turns back
+        const tv = document.getElementById('mpTravel'),
+          tr = document.getElementById('mpTr');
+        document.querySelector('#mp button[data-k="screen"][data-v="rig"]').click();
+        const hidRig = tv.hidden;
+        document.querySelector('#mp button[data-k="screen"][data-v="fixed"]').click();
+        const shown = !tv.hidden;
+        tr.value = '25';
+        tr.dispatchEvent(new Event('change'));
+        M.rc = 0.8;
+        const wide = x.motionView()[0] * 57.2958,
+          saved = JSON.parse(localStorage.getItem('x1motion')).tr;
+        tr.value = '900';
+        tr.dispatchEvent(new Event('change'));
+        const kept = M.cfg.tr;
+        M.rc = 0;
+        const flat = roll();
+        return { rig, fx, flat, hidRig, shown, wide, saved, kept };
+      });
+      ok(v.rig[0] === null && Math.abs(v.rig[1] - v.flat) < 0.01, 'screen on the rig: the cockpit view is left alone');
+      ok(
+        v.fx[0] && near(v.fx[0][0] * 57.2958, 12, 0.01) && v.fx[1] - v.flat < -8 && v.fx[1] - v.flat > -13,
+        'screen fixed in front: the cockpit view turns back by the seat\u2019s roll',
+        (v.fx[1] - v.flat).toFixed(1) + ' deg for a 12 deg lean',
+      );
+      ok(v.hidRig && v.shown, 'Seat travel shows only with the screen fixed in front');
+      ok(near(v.wide, 20, 0.01) && v.saved === 25 && v.kept === 25, 'roll travel 25 deg: the view turns back 20 deg at 0.8, saved; 900 is refused', v.wide.toFixed(1) + ', ' + v.kept);
+    }
     ok(half.ys <= 1.81 && full.ys <= 1.81, 'yaw never faster than 120 deg/s', half.ys.toFixed(2) + ', ' + full.ys.toFixed(2) + ' deg a frame');
     ok(off.my < 0.01, 'yaw off: the seat stays facing forward', off.my.toFixed(3));
     await page.screenshot({ path: '/tmp/cap/motionpanel.png' }).catch(() => {});
